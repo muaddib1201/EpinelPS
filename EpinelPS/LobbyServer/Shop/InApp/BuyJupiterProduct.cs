@@ -1,3 +1,5 @@
+using EpinelPS.Utils;
+
 namespace EpinelPS.LobbyServer.Shop.InApp;
 
 [GameRequest("/inappshop/jupiter/buyproduct")]
@@ -13,7 +15,7 @@ public class BuyJupiterProduct : LobbyMessage
         await WriteDataAsync(new ResBuyJupiterProduct
         {
             ReferenceId = referenceId,
-            RedirectUrl = success ? $"http://127.0.0.1/jupiter/pay/{referenceId}" : string.Empty,
+            RedirectUrl = success ? $"{GameConfig.LocalHttpBaseUrl}/jupiter/pay/{referenceId}" : string.Empty,
         });
     }
 }

@@ -135,7 +135,7 @@ public class BatchController : ControllerBase
         }
 
         var client = _httpClientFactory.CreateClient("Internal");
-        var baseUrl = "http://127.0.0.1";
+        var baseUrl = GameConfig.LocalHttpBaseUrl;
 
         var request = new HttpRequestMessage(
             new HttpMethod(method),

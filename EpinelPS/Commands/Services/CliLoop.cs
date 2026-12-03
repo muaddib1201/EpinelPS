@@ -1,3 +1,5 @@
+using EpinelPS.Utils;
+
 namespace EpinelPS.Commands.Services;
 
 public static class CliLoop
@@ -7,7 +9,7 @@ public static class CliLoop
     public static void Start()
     {
         Console.WriteLine("EpinelPS CLI");
-        Console.WriteLine("NOTICE: Admin panel is available at https://localhost/admin/");
+        Console.WriteLine($"NOTICE: Admin panel is available at https://{GameConfig.ListenIPAddress}/admin/");
 
         var manager = new Manager();
         string prompt = promptPostfix;

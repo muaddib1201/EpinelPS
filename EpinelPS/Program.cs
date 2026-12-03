@@ -68,7 +68,8 @@ internal class Program
             Logging.WriteLine("Register handlers");
             LobbyHandler.Init();
 
-            Logging.WriteLine("Starting ASP.NET core on ports 80 and 443");
+            IPAddress listenAddress = GameConfig.ListenIPAddress;
+            Logging.WriteLine($"Starting ASP.NET core on {listenAddress} ports 80 and 443");
             WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
             // Configure HTTPS
@@ -81,13 +82,13 @@ internal class Program
 
             builder.WebHost.ConfigureKestrel(serverOptions =>
             {
-                serverOptions.Listen(IPAddress.Any, 443,
+                serverOptions.Listen(listenAddress, 443,
                     listenOptions =>
                     {
                         listenOptions.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
                         listenOptions.UseHttps(AppDomain.CurrentDomain.BaseDirectory + @"site.pfx", "");
                     });
-                serverOptions.Listen(IPAddress.Loopback, 80,
+                serverOptions.Listen(listenAddress, 80,
                listenOptions =>
                {
                    listenOptions.Protocols = HttpProtocols.Http1;

@@ -1,5 +1,6 @@
 ﻿using Newtonsoft.Json;
 using System.Diagnostics;
+using System.Net;
 
 namespace EpinelPS.Utils;
 
@@ -22,6 +23,11 @@ public class GameConfigRoot
     public EpinelPS.LobbyServer.Soloraid.SoloRaidSeasonConfig SoloRaidSeason { get; set; } = new();
     /// <summary>Automatically read NikkeHub seasons at startup and hourly; false keeps the explicit fixed configuration.</summary>
     public bool SoloRaidAutoSync { get; set; } = true;
+    /// <summary>
+    /// Loopback address the server listens on (ports 443 and 80). Each local game server uses its own
+    /// 127.x.x.x address so several can run at once; the hosts entries written by the server selector must match.
+    /// </summary>
+    public string ListenAddress { get; set; } = GameConfig.DefaultListenAddress;
     /// <summary>
     /// this is only for displaying the target version in admin console or cli
     /// </summary>
@@ -54,6 +60,23 @@ public class StaticData
 
 public static class GameConfig
 {
+    public const string DefaultListenAddress = "127.0.0.2";
+
+    /// <summary>Parsed <see cref="GameConfigRoot.ListenAddress"/>.</summary>
+    public static IPAddress ListenIPAddress => ParseListenAddress(Root.ListenAddress);
+
+    /// <summary>Plain HTTP base URL of this server, for internal calls and pages opened by the client.</summary>
+    public static string LocalHttpBaseUrl => "http://" + ListenIPAddress;
+
+    public static IPAddress ParseListenAddress(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return IPAddress.Parse(DefaultListenAddress);
+        string text = value.Trim();
+        if (text.Split('.').Length != 4 || !IPAddress.TryParse(text, out IPAddress? address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            throw new FormatException($"gameconfig.json ListenAddress \"{value}\" is not an IPv4 address");
+        return address;
+    }
+
     private static GameConfigRoot? _root;
     public static GameConfigRoot Root
     {
