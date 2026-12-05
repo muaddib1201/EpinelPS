@@ -22,7 +22,7 @@ public class GetUserProfile : LobbyMessage
                 LastActionAt = user.ManagedNpc?.LastActionUtc.Ticks ?? DateTimeOffset.UtcNow.Ticks,
             };
             response.Data.CharacterCount.Add(new NetCharacterCount() { Count = user.Characters.Count });
-            response.Data.CostumeCount = user.CostumeList.Count;
+            response.Data.CostumeCount = user.GetOwnedCostumeIds().Length;
             response.Data.InfraCoreLv = user.InfraCoreLvl;
             response.Data.LastCampaignNormalStageId = user.LastNormalStageCleared;
             response.Data.LastCampaignHardStageId = user.LastHardStageCleared;

@@ -1111,14 +1111,6 @@ public class GameData
 
         return Math.Clamp(level, 1, maxGrade);
     }
-    public IEnumerable<int> GetAllCostumes()
-    {
-        foreach (KeyValuePair<int, CharacterCostumeRecord> item in CharacterCostumeTable)
-        {
-            yield return item.Value.Id;
-        }
-    }
-
     internal ContentsTutorialRecord GetTutorialDataById(int TableId)
     {
         return TutorialTable[TableId];

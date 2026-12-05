@@ -1,18 +1,15 @@
-﻿using EpinelPS.Data;
-
-namespace EpinelPS.LobbyServer.Character;
+﻿namespace EpinelPS.LobbyServer.Character;
 
 [GameRequest("/character/costume/get")]
 public class GetCharacterCostume : LobbyMessage
 {
     protected override async Task HandleAsync()
     {
-        ReqGetCharacterCostumeData req = await ReadData<ReqGetCharacterCostumeData>();
+        await ReadData<ReqGetCharacterCostumeData>();
 
         ResGetCharacterCostumeData response = new();
 
-        // return all
-        response.CostumeIds.AddRange(GameData.Instance.GetAllCostumes());
+        response.CostumeIds.AddRange(GetUser().GetOwnedCostumeIds());
 
         await WriteDataAsync(response);
     }

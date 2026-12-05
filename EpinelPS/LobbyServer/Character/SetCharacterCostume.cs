@@ -1,4 +1,5 @@
-﻿using EpinelPS.Database;
+﻿using EpinelPS.Data;
+using EpinelPS.Database;
 
 namespace EpinelPS.LobbyServer.Character;
 
@@ -10,18 +11,26 @@ public class SetCharacterCostume : LobbyMessage
         ReqSetCharacterCostume req = await ReadData<ReqSetCharacterCostume>();
         User user = GetUser();
 
-        foreach (CharacterModel item in user.Characters)
+        CharacterModel character = user.GetCharacterBySerialNumber(req.Csn)
+            ?? throw new BadHttpRequestException("Character not found", StatusCodes.Status404NotFound);
+
+        // Zero selects the character's original outfit and requires no grant.
+        if (req.CostumeId != 0)
         {
-            if (item.Csn == req.Csn)
-            {
-                item.CostumeId = req.CostumeId;
-                break;
-            }
+            var data = GameData.Instance;
+            if (!user.OwnsCostume(req.CostumeId))
+                throw new BadHttpRequestException("Costume is not owned", StatusCodes.Status403Forbidden);
+            if (!data.CharacterCostumeTable.TryGetValue(req.CostumeId, out var costume)
+                || !data.CharacterTable.TryGetValue(character.Tid, out var definition)
+                || costume.ResourceId != definition.ResourceId)
+                throw new BadHttpRequestException("Costume does not match this character");
         }
-        JsonDb.Save();
 
-        ResSetCharacterCostume response = new();
-
-        await WriteDataAsync(response);
+        if (character.CostumeId != req.CostumeId)
+        {
+            character.CostumeId = req.CostumeId;
+            JsonDb.Save();
+        }
+        await WriteDataAsync(new ResSetCharacterCostume());
     }
 }

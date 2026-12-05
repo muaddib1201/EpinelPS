@@ -38,6 +38,7 @@ internal class JsonDb
         if (j != null)
         {
             MigrateBondRewardLevels(j);
+            ResetUnownedCostumes(j);
             Instance = j;
 
             if (Instance.DbVersion != 5)
@@ -93,11 +94,28 @@ internal class JsonDb
             if (j != null)
             {
                 bool migrated = MigrateBondRewardLevels(j);
+                bool costumesReset = ResetUnownedCostumes(j);
                 Instance = j;
-                if (migrated) Save();
+                if (migrated || costumesReset) Save();
                 Console.WriteLine("Database reload complete.");
             }
         }
+    }
+
+    private static bool ResetUnownedCostumes(CoreInfo db)
+    {
+        bool changed = false;
+        foreach (var user in db.Users)
+        {
+            // Older servers allowed equipping costumes without granting them.
+            foreach (var character in user.Characters)
+            {
+                if (character.CostumeId == 0 || user.CostumeList.Contains(character.CostumeId)) continue;
+                character.CostumeId = 0;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static bool MigrateBondRewardLevels(CoreInfo db)

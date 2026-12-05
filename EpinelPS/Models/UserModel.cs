@@ -356,6 +356,22 @@ public class User
         }
     }
 
+    public int[] GetOwnedCostumeIds()
+    {
+        lock (JsonDb.SaveLock)
+            return CostumeList.Where(id => GameData.Instance.CharacterCostumeTable.ContainsKey(id)).Distinct().ToArray();
+    }
+
+    public bool OwnsCostume(int id)
+    {
+        lock (JsonDb.SaveLock) return CostumeList.Contains(id);
+    }
+
+    public void GrantCostume(int id)
+    {
+        lock (JsonDb.SaveLock) AddUnique(CostumeList, id);
+    }
+
     public void SetQuest(int tId, bool ReceivedReward)
     {
         if (!MainQuestData.TryAdd(tId, ReceivedReward))

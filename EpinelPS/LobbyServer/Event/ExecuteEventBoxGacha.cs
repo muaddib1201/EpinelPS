@@ -98,10 +98,7 @@ public class ExecuteEventBoxGacha : LobbyMessage
 
     private static bool IsOwnedCostume(User user, EventBoxGachaRewardRecord reward)
     {
-        if (reward.ItemType != RewardType.CharacterCostume) return false;
-
-        // /character/costume/get currently reports every costume as owned, so mirror that here
-        return user.CostumeList.Contains(reward.ItemId) || GameData.Instance.CharacterCostumeTable.ContainsKey(reward.ItemId);
+        return reward.ItemType == RewardType.CharacterCostume && user.OwnsCostume(reward.ItemId);
     }
 
     private static EventBoxGachaRewardRecord PickReward(List<EventBoxGachaRewardRecord> candidates, int probGroup, int drawNumber)

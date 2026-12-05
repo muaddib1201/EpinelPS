@@ -347,8 +347,7 @@ internal static class InAppPurchaseHelper
 
     private static void AddCostume(User user, int costumeId, ref NetRewardData reward)
     {
-        if (!user.CostumeList.Contains(costumeId))
-            user.CostumeList.Add(costumeId);
+        user.GrantCostume(costumeId);
         reward.CharacterCostume.Add(costumeId);
     }
 }

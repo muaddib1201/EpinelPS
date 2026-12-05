@@ -450,7 +450,7 @@ public class AdminCommands
     {
         foreach (var kv in GameData.Instance.CharacterCostumeTable)
         {
-            user.AddUnique(user.CostumeList, kv.Key);
+            user.GrantCostume(kv.Key);
         }
         JsonDb.Save();
         return RunCmdResponse.OK;

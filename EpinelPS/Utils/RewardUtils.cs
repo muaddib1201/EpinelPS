@@ -476,7 +476,7 @@ public class RewardUtils
             if (record != null)
             {
                 ret.CharacterCostume.Add(record.Id);
-                user.AddUnique(user.CostumeList, record.Id);
+                user.GrantCostume(record.Id);
             }
         }
         else if (rewardType == RewardType.Album)
