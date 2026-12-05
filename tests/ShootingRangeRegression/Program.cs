@@ -301,7 +301,7 @@ return failures.Count == 0 ? 0 : 1;
 
 User Account(ulong id, int? guild)
 {
-    var user = new User { ID = id, Guild = new GuildData { guildId = guild } };
+    var user = new User { ID = id, Guild = new GuildData { guildId = guild }, CostumeList = [10016, 10017] };
     user.userPointData.UserLevel = 20;
     user.Characters = data.CharacterTable.Values.Where(c => c.NameCode > 0).Take(5).Select((c, i) =>
         new CharacterModel { Csn = i + 1, Tid = c.Id, Level = 237, Grade = 10, CostumeId = 10016 }).ToList();

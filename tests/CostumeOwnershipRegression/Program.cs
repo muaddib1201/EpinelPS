@@ -53,6 +53,9 @@ await Reject(() => Set(first, 0, 9999), 404);
 Check(first.Characters.Single().CostumeId == outfit.Id && second.Characters.Single().CostumeId == 0,
     "unowned costumes, mismatched characters and missing characters cannot change the equipped outfit");
 await Set(first, 0);
+Reload();
+Check(first.Characters.Single().CostumeId == 0 && (await List(first)).CostumeIds.Contains(outfit.Id),
+    "switching to the original outfit persists without losing the owned costume");
 await Set(first, outfit.Id);
 await Set(first, outfit.Id);
 await Set(second, 0);
