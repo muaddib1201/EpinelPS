@@ -23,6 +23,7 @@ await Load("EventDungeonStageTable", data.EventDungeonStageTable, r => r.Id);
 await Load("EventDungeonSpotBattleTable", data.EventDungeonSpotBattleTable, r => r.Id);
 await Load("AutoChargeTable", data.AutoChargeTable, r => r.Id);
 await Load("RewardTable", data.RewardDataRecords, r => r.Id);
+await Load("ContentsShopTable", data.ContentsShopTable, r => r.Id);
 await Load("ContentsShopProductTable", data.ContentsShopProductTable, r => r.Id);
 var savePath = Path.Combine(AppContext.BaseDirectory, "db.json");
 var store = typeof(User).Assembly.GetType("EpinelPS.Database.JsonDb", true)!.GetProperty("Instance")!;

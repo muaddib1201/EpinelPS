@@ -227,9 +227,20 @@ public static class EventShopHelper
     {
         if (eventId <= 0) return 0;
 
-        if (GameData.Instance.eventManagers.TryGetValue(eventId, out var eventRecord) &&
-            int.TryParse(eventRecord.EventShortcutId, out int shopId) && shopId > 0)
-            return shopId;
+        var data = GameData.Instance;
+        if (data.eventManagers.TryGetValue(eventId, out var eventRecord))
+        {
+            if (eventRecord.EventSystemType == EventSystemType.StoryEvent)
+            {
+                // A story's shortcut opens its event screen. Its shop is linked by EventId.
+                var story = data.EventStoryTable.Values.FirstOrDefault(row => row.EventId == eventId);
+                if (story is { ContentsShopId: > 0 }) return story.ContentsShopId;
+            }
+            else if (int.TryParse(eventRecord.EventShortcutId, out int shopId) && shopId > 0)
+            {
+                return shopId;
+            }
+        }
 
         log.Warn($"No valid shop mapping for event {eventId}");
         return 0;
