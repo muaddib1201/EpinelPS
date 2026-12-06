@@ -119,14 +119,16 @@ Check(tower.RemainTicket == 0 && tower.BonusReward.Item.Count > 0 && embedded.Ev
     "An embedded story minigame must still settle its entry ticket, dungeon bonus and progression");
 Console.WriteLine("PASS embedded story stages retain their original settlement");
 
+// This event sells its story tickets through the standalone shop event.
+const int ticketShopEvent = 83502;
 var shopper = NewUser(9, 0, 1);
 shopper.Currency[(CurrencyType)99] = 1000;
 await Task.WhenAll(
     Task.Run(() => Call<ResEventShopBuyProduct>(shopper, "/event/shopbuyproduct",
-        new ReqEventShopBuyProduct { EventId = 80124, ShopProductTid = 9012401, Quantity = 1, Order = 1 })),
+        new ReqEventShopBuyProduct { EventId = ticketShopEvent, ShopProductTid = 9012401, Quantity = 1, Order = 1 })),
     Task.Run(() => Sweep(shopper, 1, 10)));
 Check((await Get(shopper)).RemainTicket == 5 && Items(shopper, rewardItem) == 4 &&
-    shopper.EventShopBuyCountInfo[80124].datas.Single().BuyCount == 1, "Buying five event tickets while spending one must preserve both operations");
+    shopper.EventShopBuyCountInfo[ticketShopEvent].datas.Single().BuyCount == 1, "Buying five event tickets while spending one must preserve both operations");
 Console.WriteLine("PASS event shop purchase and sweep share the wallet");
 
 var rewrapped = NewUser(10, 2);
