@@ -71,8 +71,8 @@ if (single.Result != EventShopBuyProductResult.Success || single.Product?.BuyCou
 var batch = await Send<ResEventShopMultipleBuyProduct>("shopmultiplebuyproduct", new ReqEventShopMultipleBuyProduct
 {
     EventId = sky, Products = {
-        new() { ShopProductTid = first.Id, Order = first.ProductOrder, Quantity = 1 },
-        new() { ShopProductTid = second.Id, Order = second.ProductOrder, Quantity = 1 }
+        new NetBuyProductRequestData { ShopProductTid = first.Id, Order = first.ProductOrder, Quantity = 1 },
+        new NetBuyProductRequestData { ShopProductTid = second.Id, Order = second.ProductOrder, Quantity = 1 }
     }
 });
 var refreshed = await ListShop(sky);
