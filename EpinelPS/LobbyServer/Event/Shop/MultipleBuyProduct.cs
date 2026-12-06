@@ -1,4 +1,3 @@
-using EpinelPS.Database;
 using EpinelPS.Utils;
 
 namespace EpinelPS.LobbyServer.Event.Shop;
@@ -31,12 +30,11 @@ public class MultipleBuyProduct : LobbyMessage
 
         try
         {
-            lock (user)
-            lock (JsonDb.SaveLock)
-                EventShopHelper.BuyShopMultipleProduct(user, ref response, req);
+            EventShopHelper.BuyShopMultipleProduct(user, ref response, req);
         }
         catch (Exception ex)
         {
+            response = new() { Result = EventShopBuyProductResult.Expired };
             Logging.WriteLine($"Error buying shop product: {ex.Message}", LogType.Error);
         }
 

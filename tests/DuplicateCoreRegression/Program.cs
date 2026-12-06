@@ -166,6 +166,7 @@ await Test("single and bulk spare-body item purchases convert at max", async () 
     }
 });
 await Test("event shop character and spare-body purchases share duplicate handling", () => {
+    data.eventManagers[123] = new() { Id = 123, EventShortcutId = "990001" };
     foreach (bool bulk in new[] { false, true }) foreach (bool item in new[] { false, true }) {
         var u = Reset(ssr, 10); Shop(item ? ssr.PieceId : ssr.Id, item ? RewardType.Item : RewardType.Character); u.Currency[CurrencyType.Gold] = 100;
         if (bulk) {

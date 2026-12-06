@@ -79,6 +79,61 @@ var alreadyOwned = await Draw(second);
 Check(alreadyOwned.Reward == null && alreadyOwned.Ticket == null && alreadyOwned.RewardOrders.SequenceEqual(new[] { 1 })
     && (await List(second)).CostumeIds.SequenceEqual(new[] { later.Id }), "owned box prizes are skipped and repeated grants stay unique");
 
+// Exercise both event token shop routes with a fresh catalog entry and one buyer.
+const int shopId = 9001, eventId = 9002, tokenId = 9003, costumeProduct = 9004, otherProduct = 9005;
+game.eventManagers[eventId] = new() { Id = eventId, EventShortcutId = shopId.ToString() };
+game.ContentsShopTable[shopId] = new() { Id = shopId, BundleId = shopId };
+var offer = new ContentsShopProductRecord { Id = costumeProduct, BundleId = shopId, GoodsType = RewardType.CharacterCostume,
+    GoodsId = outfit.Id, GoodsValue = 1, PriceType = PriceType.Item, PriceId = tokenId, PriceValue = 5 };
+game.ContentsShopProductTable[offer.Id] = offer;
+var extra = new ContentsShopProductRecord { Id = otherProduct, BundleId = shopId, GoodsType = RewardType.Currency,
+    GoodsId = (int)CurrencyType.Gold, GoodsValue = 7, PriceType = PriceType.Item, PriceId = tokenId, PriceValue = 1 };
+game.ContentsShopProductTable[extra.Id] = extra;
+second.Items.Add(new() { ItemType = tokenId, Isn = 9006, Count = 4 });
+Check((await Buy()).Result != EventShopBuyProductResult.Success && Tokens() == 4 && !second.OwnsCostume(outfit.Id),
+    "insufficient tokens preserve balance and ownership");
+second.Items.Single(i => i.ItemType == tokenId).Count = 5;
+var single = await Buy();
+Check(single.Result == EventShopBuyProductResult.Success && single.Item.Count == 0 && single.Product.BuyCount == 1,
+    "single costume exchange reports the exact charge and one purchase");
+Reload();
+Check(Tokens() == 0 && (await List(second)).CostumeIds.Contains(outfit.Id) && Bought() == 1,
+    "wardrobe, token balance and shop count agree after reload");
+second.Items.Single(i => i.ItemType == tokenId).Count = 20;
+Check((await Buy()).Result != EventShopBuyProductResult.Success && Tokens() == 20 && Bought() == 1,
+    "an owned costume cannot charge the buyer again");
+var gold = second.GetCurrencyVal(CurrencyType.Gold);
+var badId = checked(later.Id + 1);
+offer.GoodsId = badId;
+Check((await BuyBatch()).Result != EventShopBuyProductResult.Success && Tokens() == 20 &&
+    !second.OwnsCostume(badId) && second.GetCurrencyVal(CurrencyType.Gold) == gold && Bought() == 1,
+    "a missing costume rejects the entire basket before charging");
+offer.GoodsId = wrongOutfit.Id;
+extra.GoodsType = RewardType.Character;
+extra.GoodsId = -1;
+var failed = await BuyBatch();
+Check(failed.Result != EventShopBuyProductResult.Success && failed.Product == null && Tokens() == 20 &&
+    !second.OwnsCostume(wrongOutfit.Id) && Bought() == 1,
+    "a later unavailable reward rolls back the costume, tokens and purchase count");
+extra.GoodsType = RewardType.Currency;
+extra.GoodsId = (int)CurrencyType.Gold;
+var results = await Task.WhenAll(Task.Run(BuyBatch), Task.Run(BuyBatch));
+Check(results.Count(r => r.Result == EventShopBuyProductResult.Success) == 1,
+    "simultaneous requests for the same costume settle once");
+Reload();
+Check(Tokens() == 14 && second.GetCurrencyVal(CurrencyType.Gold) == gold + 7 && Bought() == 2 &&
+    (await List(second)).CostumeIds.Count(id => id == wrongOutfit.Id) == 1,
+    "batch costume and ordinary reward persist together with the correct total price");
+
+int Bought() => second.EventShopBuyCountInfo[eventId].datas.Single(x => x.ProductTid == costumeProduct).BuyCount;
+int Tokens() => second.Items.Single(i => i.ItemType == tokenId).Count;
+Task<ResEventShopBuyProduct> Buy() => Send<ResEventShopBuyProduct>(second, "event/shopbuyproduct",
+    new ReqEventShopBuyProduct { EventId = eventId, ShopProductTid = costumeProduct, Quantity = 1, Order = 1 });
+Task<ResEventShopMultipleBuyProduct> BuyBatch() => Send<ResEventShopMultipleBuyProduct>(second, "event/shopmultiplebuyproduct",
+    new ReqEventShopMultipleBuyProduct { EventId = eventId, Products = {
+        new NetBuyProductRequestData { ShopProductTid = costumeProduct, Quantity = 1, Order = 1 },
+        new NetBuyProductRequestData { ShopProductTid = otherProduct, Quantity = 1, Order = 2 } } });
+
 // Save the exact pre-update list used by the baseline regression for the one-time deployment.
 File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "costume-catalog.json"),
     JsonSerializer.Serialize(new { PackSha256 = Convert.ToHexString(game.MpkHash), CostumeIds = baseline }));

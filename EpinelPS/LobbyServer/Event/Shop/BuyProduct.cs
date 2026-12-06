@@ -1,4 +1,3 @@
-using EpinelPS.Database;
 using EpinelPS.Utils;
 
 namespace EpinelPS.LobbyServer.Event.Shop;
@@ -14,12 +13,11 @@ public class BuyProduct : LobbyMessage
         User user = GetUser();
         try
         {
-            lock (user)
-            lock (JsonDb.SaveLock)
-                EventShopHelper.BuyShopProduct(user, ref response, req);
+            EventShopHelper.BuyShopProduct(user, ref response, req);
         }
         catch (Exception ex)
         {
+            response = new() { Result = EventShopBuyProductResult.Expired };
             Logging.WriteLine($"Error buying shop product: {ex.Message}", LogType.Error);
         }
 

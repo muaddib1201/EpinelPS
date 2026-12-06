@@ -1,5 +1,6 @@
 using EpinelPS.Data;
 using EpinelPS.Database;
+using EpinelPS.LobbyServer.Mission;
 using EpinelPS.Utils;
 using log4net;
 using Newtonsoft.Json;
@@ -13,60 +14,45 @@ public static class EventShopHelper
 
     public static void BuyShopProduct(User user, ref ResEventShopBuyProduct response, ReqEventShopBuyProduct req)
     {
-        ResEventShopMultipleBuyProduct MultipleResponse = new();
-        List<NetBuyProductRequestData> buyProducts = [new() { ShopProductTid = req.ShopProductTid, Quantity = req.Quantity, Order = req.Order }];
-        bool isSuccess = ExecuteBuyProduct(user, ref MultipleResponse, buyProducts);
-
-        if (!isSuccess) return;
-        AddEventShopBuyCount(user, ref MultipleResponse, req.EventId, req.ShopProductTid, req.Quantity, req.Order);
-        JsonDb.Save();
+        var purchase = ExecuteBuyProduct(user, req.EventId,
+            [new() { ShopProductTid = req.ShopProductTid, Quantity = req.Quantity, Order = req.Order }]);
+        response.Result = purchase.Result;
+        if (purchase.Product == null) return;
 
         // Update currency data
-        if (MultipleResponse.Currencies.Count > 0)
-            response.Currencies.AddRange(MultipleResponse.Currencies);
+        if (purchase.Currencies.Count > 0)
+            response.Currencies.AddRange(purchase.Currencies);
 
         // Update item data
-        if (MultipleResponse.Items.Count > 0)
-            response.Item = MultipleResponse.Items[0];
+        if (purchase.Items.Count > 0)
+            response.Item = purchase.Items[0];
 
         // Update product data
         response.Product = new();
-        if (MultipleResponse.Product.UserItems.Count > 0) response.Product.UserItems.AddRange(MultipleResponse.Product.UserItems);
+        if (purchase.Product.UserItems.Count > 0) response.Product.UserItems.AddRange(purchase.Product.UserItems);
 
-        if (MultipleResponse.Product.Item.Count > 0) response.Product.Item.AddRange(MultipleResponse.Product.Item);
+        if (purchase.Product.Item.Count > 0) response.Product.Item.AddRange(purchase.Product.Item);
 
-        if (MultipleResponse.Product.Currency.Count > 0) response.Product.Currency.AddRange(MultipleResponse.Product.Currency);
+        if (purchase.Product.Currency.Count > 0) response.Product.Currency.AddRange(purchase.Product.Currency);
 
-        if (MultipleResponse.Product.BuyCounts.Count > 0) response.Product.BuyCount = MultipleResponse.Product.BuyCounts[0].BuyCount;
+        if (purchase.Product.BuyCounts.Count > 0) response.Product.BuyCount = purchase.Product.BuyCounts[0].BuyCount;
 
-        if (MultipleResponse.Product.Character.Count > 0) response.Product.Character.AddRange(MultipleResponse.Product.Character);
+        if (purchase.Product.Character.Count > 0) response.Product.Character.AddRange(purchase.Product.Character);
 
-        if (MultipleResponse.Product.UserCharacters.Count > 0) response.Product.UserCharacters.AddRange(MultipleResponse.Product.UserCharacters);
+        if (purchase.Product.UserCharacters.Count > 0) response.Product.UserCharacters.AddRange(purchase.Product.UserCharacters);
 
-        if (MultipleResponse.Product.AutoCharge.Count > 0) response.Product.AutoCharge.AddRange(MultipleResponse.Product.AutoCharge);
+        if (purchase.Product.AutoCharge.Count > 0) response.Product.AutoCharge.AddRange(purchase.Product.AutoCharge);
 
-        if (MultipleResponse.Product.UserTitleList.Count > 0) response.Product.UserTitleList.AddRange(MultipleResponse.Product.UserTitleList);
+        if (purchase.Product.UserTitleList.Count > 0) response.Product.UserTitleList.AddRange(purchase.Product.UserTitleList);
 
-        if (MultipleResponse.Product.SdLobbyIdList.Count > 0) response.Product.SdLobbyIdList.AddRange(MultipleResponse.Product.SdLobbyIdList);
+        if (purchase.Product.SdLobbyIdList.Count > 0) response.Product.SdLobbyIdList.AddRange(purchase.Product.SdLobbyIdList);
 
-        if (MultipleResponse.Product.LiveWallPapers.Count > 0) response.Product.LiveWallPapers.AddRange(MultipleResponse.Product.LiveWallPapers);
-
-        // user.AddTrigger(Trigger.MainShopBuy, req.Quantity);
-
-        // Save changes to the database
-        JsonDb.Save();
+        if (purchase.Product.LiveWallPapers.Count > 0) response.Product.LiveWallPapers.AddRange(purchase.Product.LiveWallPapers);
     }
 
     public static void BuyShopMultipleProduct(User user, ref ResEventShopMultipleBuyProduct response, ReqEventShopMultipleBuyProduct req)
     {
-        bool isSuccess = ExecuteBuyProduct(user, ref response, [.. req.Products]);
-
-        if (!isSuccess) return;
-        foreach (var item in req.Products)
-        {
-            AddEventShopBuyCount(user, ref response, req.EventId, item.ShopProductTid, item.Quantity, item.Order);
-        }
-        JsonDb.Save();
+        response = ExecuteBuyProduct(user, req.EventId, req.Products);
     }
 
     private static void AddEventShopBuyCount(User user, ref ResEventShopMultipleBuyProduct response, int eventId, int productTid, int quantity, int order)
@@ -80,7 +66,7 @@ public static class EventShopHelper
         var index = buyCountInfo.datas.FindIndex(x => x.ProductTid == productTid);
         if (index >= 0)
         {
-            buyCountInfo.datas[index].BuyCount += quantity;
+            buyCountInfo.datas[index].BuyCount = checked(buyCountInfo.datas[index].BuyCount + quantity);
             response.Product.BuyCounts.Add(new NetBuyCountData { Order = order, BuyCount = buyCountInfo.datas[index].BuyCount });
         }
         else
@@ -91,72 +77,95 @@ public static class EventShopHelper
         user.EventShopBuyCountInfo[eventId] = buyCountInfo;
     }
 
-    private static bool ExecuteBuyProduct(User user, ref ResEventShopMultipleBuyProduct response, List<NetBuyProductRequestData> buyProducts)
+    private static ResEventShopMultipleBuyProduct ExecuteBuyProduct(User user, int eventId, IList<NetBuyProductRequestData> requests)
     {
-        if (buyProducts == null || buyProducts.Count == 0) return false;
-
-        response.Product = new();
-
-        var productTids = buyProducts.Select(p => p.ShopProductTid).ToList();
-        var shopProducts = GameData.Instance.ContentsShopProductTable.Values.Where(x => productTids.Contains(x.Id)).ToList();
-
-        // Check user currency and item balance
-        if (CheckUserCurrencyAndItemBalance(user, shopProducts, buyProducts, out Dictionary<int, int> totalCurrencyPrice, out Dictionary<int, int> totalItemPrice))
+        lock (user)
+        lock (JsonDb.SaveLock)
         {
-            // Deduct user currency and item
-            DeductUserCurrencyAndItems(user, totalCurrencyPrice, totalItemPrice, ref response);
+            var data = GameData.Instance;
+            var unavailable = new ResEventShopMultipleBuyProduct { Result = EventShopBuyProductResult.Expired };
+            if (requests.Count == 0 || !data.ContentsShopTable.TryGetValue(GetEventShopId(eventId), out var shop))
+                return unavailable;
+
+            List<(ContentsShopProductRecord Product, NetBuyProductRequestData Request)> order = [];
+            HashSet<int> productIds = [];
+            HashSet<int> costumeIds = [];
+            user.EventShopBuyCountInfo.TryGetValue(eventId, out var history);
+            foreach (var request in requests)
+            {
+                if (!data.ContentsShopProductTable.TryGetValue(request.ShopProductTid, out var product)
+                    || product.BundleId != shop.BundleId || request.Quantity <= 0 || !productIds.Add(product.Id)
+                    || product.PriceValue < 0 || product.PriceType is not (PriceType.Currency or PriceType.Item))
+                    return unavailable;
+                int purchased = history?.datas.FirstOrDefault(x => x.ProductTid == product.Id)?.BuyCount ?? 0;
+                if (product.IsLimit && (long)purchased + request.Quantity > product.BuyLimitCount)
+                    return unavailable;
+                if (product.GoodsType == RewardType.CharacterCostume &&
+                    (request.Quantity != 1 || product.GoodsValue != 1 || !data.CharacterCostumeTable.ContainsKey(product.GoodsId)
+                    || user.OwnsCostume(product.GoodsId) || !costumeIds.Add(product.GoodsId)))
+                    return unavailable;
+                order.Add((product, request));
+            }
+
+            if (!CheckUserCurrencyAndItemBalance(user, order, out var currencyPrices, out var itemPrices))
+                return unavailable;
+
+            return MissionProgressDelivery.Apply(user, () =>
+            {
+                var result = new ResEventShopMultipleBuyProduct { Product = new(), Result = EventShopBuyProductResult.Success };
+                DeductUserCurrencyAndItems(user, currencyPrices, itemPrices, ref result);
+                foreach (var (product, request) in order)
+                {
+                    GrantProduct(user, ref result, product, request.Quantity, request.Order);
+                    AddEventShopBuyCount(user, ref result, eventId, product.Id, request.Quantity, request.Order);
+                }
+                return result;
+            });
+        }
+    }
+
+    private static void GrantProduct(User user, ref ResEventShopMultipleBuyProduct response, ContentsShopProductRecord shopProduct, int quantity, int order)
+    {
+        if (shopProduct.GoodsType == RewardType.Item || shopProduct.GoodsType.ToString().StartsWith("Equipment"))
+        {
+            AddItemById(user, ref response, itemId: shopProduct.GoodsId, RewardType.Item, shopProduct.GoodsValue, quantity, order);
+        }
+        else if (shopProduct.GoodsType == RewardType.Currency)
+        {
+            long val = (long)shopProduct.GoodsValue * quantity;
+            user.AddCurrency((CurrencyType)shopProduct.GoodsId, val);
+            // buyCounts.Add(new() { Order = order, BuyCount = quantity });
+            response.Product.Currency.Add(new NetCurrencyData() { Type = shopProduct.GoodsId, Value = val, FinalValue = user.GetCurrencyVal((CurrencyType)shopProduct.GoodsId) });
+        }
+        else if (shopProduct.GoodsType == RewardType.Character)
+        {
+            AddCharacterByCharacterTid(user, ref response, shopProduct.GoodsId, shopProduct.GoodsValue, quantity, order);
+        }
+        else if (shopProduct.GoodsType == RewardType.CharacterCostume)
+        {
+            // Shop receipts have no costume field. The wardrobe reads this entitlement.
+            user.GrantCostume(shopProduct.GoodsId);
+        }
+        else if (shopProduct.GoodsType == RewardType.UserTitle)
+        {
+            if (!user.TitleList.Contains(shopProduct.GoodsId))
+                user.TitleList.Add(shopProduct.GoodsId);
+            response.Product.UserTitleList.Add(shopProduct.GoodsId);
+        }
+        else if (shopProduct.GoodsType == RewardType.SDLobby)
+        {
+            if (!user.SdLobbyList.Contains(shopProduct.GoodsId))
+                user.SdLobbyList.Add(shopProduct.GoodsId);
+            response.Product.SdLobbyIdList.Add(shopProduct.GoodsId);
+        }
+        else if (shopProduct.GoodsType == RewardType.LiveWallpaper)
+        {
+            response.Product.LiveWallPapers.Add(shopProduct.GoodsId);
         }
         else
         {
-            return false;
+            throw new InvalidOperationException($"Unsupported event shop goods type: {shopProduct.GoodsType}");
         }
-
-        // Process each shopProduct
-        foreach (var shopProduct in shopProducts)
-        {
-            var buyProduct = buyProducts.FirstOrDefault(bp => bp.ShopProductTid == shopProduct.Id);
-            int quantity = buyProduct.Quantity;
-            int order = buyProduct.Order;
-            if (shopProduct.GoodsType == RewardType.Item || shopProduct.GoodsType.ToString().StartsWith("Equipment"))
-            {
-                AddItemById(user, ref response, itemId: shopProduct.GoodsId, RewardType.Item, shopProduct.GoodsValue, quantity, order);
-            }
-            else if (shopProduct.GoodsType == RewardType.Currency)
-            {
-                long val = shopProduct.GoodsValue * quantity;
-                user.AddCurrency((CurrencyType)shopProduct.GoodsId, val);
-                // buyCounts.Add(new() { Order = order, BuyCount = quantity });
-                response.Product.Currency.Add(new NetCurrencyData() { Type = shopProduct.GoodsId, Value = val, FinalValue = user.GetCurrencyVal((CurrencyType)shopProduct.GoodsId) });
-            }
-            else if (shopProduct.GoodsType == RewardType.Character)
-            {
-                AddCharacterByCharacterTid(user, ref response, shopProduct.GoodsId, shopProduct.GoodsValue, quantity, order);
-            }
-            else if (shopProduct.GoodsType == RewardType.UserTitle)
-            {
-                if (!user.TitleList.Contains(shopProduct.GoodsId))
-                    user.TitleList.Add(shopProduct.GoodsId);
-                response.Product.UserTitleList.Add(shopProduct.GoodsId);
-            }
-            else if (shopProduct.GoodsType == RewardType.SDLobby)
-            {
-                if (!user.SdLobbyList.Contains(shopProduct.GoodsId))
-                    user.SdLobbyList.Add(shopProduct.GoodsId);
-                response.Product.SdLobbyIdList.Add(shopProduct.GoodsId);
-            }
-            else if (shopProduct.GoodsType == RewardType.LiveWallpaper)
-            {
-                response.Product.LiveWallPapers.Add(shopProduct.GoodsId);
-            }
-            else
-            {
-                Logging.WriteLine($"Unsupported GoodsType: {shopProduct.GoodsType}");
-            }
-        }
-
-        JsonDb.Save();
-
-        return true;
     }
 
     private static void DeductUserCurrencyAndItems(User user, Dictionary<int, int> totalCurrencyPrice, Dictionary<int, int> totalItemPrice,
@@ -165,35 +174,29 @@ public static class EventShopHelper
         foreach (int key in totalCurrencyPrice.Keys)
         {
             CurrencyType currencyType = (CurrencyType)key;
-            user.SubtractCurrency(currencyType, totalCurrencyPrice[key]);
+            if (!user.SubtractCurrency(currencyType, totalCurrencyPrice[key]))
+                throw new InvalidOperationException("Event shop currency deduction failed");
             response.Currencies.Add(new NetUserCurrencyData() { Type = key, Value = user.GetCurrencyVal(currencyType) });
         }
         foreach (int tid in totalItemPrice.Keys)
         {
             var item = user.Items.FirstOrDefault(i => i.ItemType == tid);
             user.RemoveItemBySerialNumber(item.Isn, totalItemPrice[tid]);
-            response.Items.Add(new NetUserItemData() { Tid = tid, Count = user.Items.FirstOrDefault(i => i.ItemType == tid).Count, Isn = item.Isn });
+            response.Items.Add(new NetUserItemData() { Tid = tid, Count = item.Count, Isn = item.Isn });
         }
     }
 
-    private static bool CheckUserCurrencyAndItemBalance(User user, List<ContentsShopProductRecord> shopProducts, List<NetBuyProductRequestData> buyProducts,
+    private static bool CheckUserCurrencyAndItemBalance(User user,
+        List<(ContentsShopProductRecord Product, NetBuyProductRequestData Request)> order,
         out Dictionary<int, int> totalCurrencyPrices, out Dictionary<int, int> totalItemPrices)
     {
-        totalCurrencyPrices = shopProducts
-            .Where(sp => sp.PriceType == PriceType.Currency)
-            .GroupBy(sp => sp.PriceId)
-            .ToDictionary(
-                g => g.Key,
-                g => g.Sum(sp => sp.PriceValue * buyProducts.FirstOrDefault(bp => bp.ShopProductTid == sp.Id).Quantity)
-            );
+        totalCurrencyPrices = Totals(PriceType.Currency);
+        totalItemPrices = Totals(PriceType.Item);
 
-        totalItemPrices = shopProducts
-            .Where(sp => sp.PriceType == PriceType.Item)
-            .GroupBy(sp => sp.PriceId)
-            .ToDictionary(
-                g => g.Key,
-                g => g.Sum(sp => sp.PriceValue * buyProducts.FirstOrDefault(bp => bp.ShopProductTid == sp.Id).Quantity)
-            );
+        Dictionary<int, int> Totals(PriceType type) => order
+            .Where(row => row.Product.PriceType == type && row.Product.PriceValue > 0)
+            .GroupBy(row => row.Product.PriceId)
+            .ToDictionary(g => g.Key, g => g.Sum(row => checked(row.Product.PriceValue * row.Request.Quantity)));
 
         Logging.WriteLine($"totalCurrencyPrice: {JsonConvert.SerializeObject(totalCurrencyPrices)}", LogType.Debug);
         foreach (int currencyType in totalCurrencyPrices.Keys)
