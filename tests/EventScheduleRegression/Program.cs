@@ -57,6 +57,8 @@ Check(banner.EventId == rootEvent && banner.PrivateBannerResource == "btn_event_
 
 await Test("empty lobby skips the missing Sky sprite table while retaining both Snow pickups", async () =>
 {
+    var banners = data.LobbyPrivateBannerTable.ToArray();
+    var sky = data.LobbyPrivateBannerTable[10126];
     var personal = user.LobbyPrivateBannerIds;
     var global = state.ActiveEventBannerIds;
     var periods = state.MiracleSnowRecruitment;
@@ -67,7 +69,10 @@ await Test("empty lobby skips the missing Sky sprite table while retaining both 
         user.LobbyPrivateBannerIds = [];
         state.ActiveEventBannerIds = [];
         state.MiracleSnowRecruitment = new() { [101] = new(now, now.AddDays(21)), [102] = new(now, now.AddDays(21)) };
-        Check(data.LobbyPrivateBannerTable.Values.Last().EventId == 40126, "expected current Sky fallback fixture");
+        // Reproduce the November client whose newest banner required an unavailable sprite table.
+        data.LobbyPrivateBannerTable.Clear();
+        data.LobbyPrivateBannerTable.Add(sky.Id, sky);
+        Check(sky.EventId == 40126 && data.eventManagers[sky.EventId].EventBannerResourceTable == "event_261119", "Sky fixture changed");
         var list = await List();
         var joined = await Joined();
         foreach (var records in new[] { list.EventList.AsEnumerable(), joined.EventWithJoinData.Select(x => x.EventData) })
@@ -79,7 +84,15 @@ await Test("empty lobby skips the missing Sky sprite table while retaining both 
         state.ActiveEventBannerIds = [10126];
         Check(EventHelper.GetLobbyPrivateBannerData(user, now.UtcDateTime).Single().EventId == 40126, "explicit selection was suppressed");
     }
-    finally { snowSuspended.SetValue(null, true); user.LobbyPrivateBannerIds = personal; state.ActiveEventBannerIds = global; state.MiracleSnowRecruitment = periods; }
+    finally
+    {
+        data.LobbyPrivateBannerTable.Clear();
+        foreach (var row in banners) data.LobbyPrivateBannerTable.Add(row.Key, row.Value);
+        snowSuspended.SetValue(null, true);
+        user.LobbyPrivateBannerIds = personal;
+        state.ActiveEventBannerIds = global;
+        state.MiracleSnowRecruitment = periods;
+    }
 });
 
 await Test("suspended Miracle Snow pickups are hidden everywhere while their saved periods stay intact", async () =>
