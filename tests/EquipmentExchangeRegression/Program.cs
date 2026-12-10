@@ -1,4 +1,4 @@
-using LockRequest = EpinelPS.AwakeningOptionLockReserveRequest;
+using LockRequest = global::AwakeningOptionLockReserveRequest;
 using System.Reflection;
 using EpinelPS;
 using EpinelPS.Data;

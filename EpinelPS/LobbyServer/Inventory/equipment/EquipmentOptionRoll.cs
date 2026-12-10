@@ -1,7 +1,7 @@
 using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.Utils;
-using LockRequest = EpinelPS.AwakeningOptionLockReserveRequest;
+using LockRequest = global::AwakeningOptionLockReserveRequest;
 
 namespace EpinelPS.LobbyServer.Inventory;
 
