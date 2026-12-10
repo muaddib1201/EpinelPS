@@ -492,7 +492,8 @@ public class LostSectorData
     public string Json { get; set; } = "";
     public Dictionary<string, NetLostSectorFieldObject> Objects { get; set; } = [];
     public Dictionary<string, int> ClearedStages { get; set; } = [];
-    public List<NetLostSectorTeamPosition> TeamPositions { get; set; } = [];
+    // Older clients saved the team coordinates as individual objects. Preserve their original JSON.
+    public List<Newtonsoft.Json.Linq.JObject> TeamPositions { get; set; } = [];
     public int ObtainedRewards { get; set; } = 0;
     public bool ReceivedFinalReward { get; set; }
     public bool CompletedPerfectly { get; set; }

@@ -14,7 +14,7 @@ public class AllObtain : LobbyMessage
         User user = GetUser();
         var result = MailRewardClaims.Claim(user, null);
         ResAllObtainMail response = new() { Reward = result.Reward,
-            SucceedMails = { result.Claimed.Select(m => new EpinelPS.Mail { Msn = m.Msn, Type = m.Type }) } };
+            SucceedMails = { result.Claimed.Select(m => new global::Mail { Msn = m.Msn, Type = m.Type }) } };
         await WriteDataAsync(response);
     }
 }

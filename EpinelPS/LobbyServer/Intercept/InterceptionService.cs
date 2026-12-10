@@ -79,10 +79,10 @@ internal sealed class InterceptionService(User user, DateTime now, byte[]? nonce
         if (Replay(key) is { } replay) return ResClearIntercept.Parser.ParseFrom(replay);
         ValidateBoss(req.Intercept, req.InterceptId);
         if (req.Damage < 0) throw new BadHttpRequestException("Interception damage cannot be negative.", 400);
-        return Commit(key, req.Intercept, req.InterceptId, req.Damage, false, reward => new ResClearIntercept
+        return Commit(key, req.Intercept, req.InterceptId, req.Damage, false, 1, rewards => new ResClearIntercept
         {
-            Intercept = req.Intercept, InterceptId = req.InterceptId, NormalReward = reward.NormalReward,
-            BonusReward = reward.BonusReward, TicketCount = user.ResetableData.InterceptionTickets,
+            Intercept = req.Intercept, InterceptId = req.InterceptId, Reward = rewards[0],
+            TicketCount = user.ResetableData.InterceptionTickets,
             MaxTicketCount = JsonDb.Instance.MaxInterceptionCount
         });
     }
@@ -96,9 +96,9 @@ internal sealed class InterceptionService(User user, DateTime now, byte[]? nonce
         if (Best(req.Intercept, req.InterceptId) is not { } best)
             return new ResFastClearIntercept { Result = FastClearResult.NoRecordToday,
                 TicketCount = user.ResetableData.InterceptionTickets, MaxTicketCount = JsonDb.Instance.MaxInterceptionCount };
-        return Commit(key, req.Intercept, req.InterceptId, best.Damage, true, reward => new ResFastClearIntercept
+        return Commit(key, req.Intercept, req.InterceptId, best.Damage, true, req.Count == 0 ? 1 : req.Count, rewards => new ResFastClearIntercept
         {
-            Damage = best.Damage, NormalReward = reward.NormalReward, BonusReward = reward.BonusReward,
+            Damage = best.Damage, RewardList = { rewards },
             TicketCount = user.ResetableData.InterceptionTickets, MaxTicketCount = JsonDb.Instance.MaxInterceptionCount
         });
     }
@@ -121,9 +121,10 @@ internal sealed class InterceptionService(User user, DateTime now, byte[]? nonce
         return reward;
     }
 
-    private T Commit<T>(string? key, int type, int id, long damage, bool fast, Func<InterceptionClearResult, T> response) where T : IMessage<T>
+    private T Commit<T>(string? key, int type, int id, long damage, bool fast, int count, Func<List<NetInterceptSingleBattleReward>, T> response) where T : IMessage<T>
     {
-        if (user.ResetableData.InterceptionTickets <= 0) throw new BadHttpRequestException("No interception attempts remain.", 400);
+        if (count < 1 || count > user.ResetableData.InterceptionTickets)
+            throw new BadHttpRequestException("Invalid number of interception attempts.", 400);
         // Reward registration can touch multiple inventory/currency fields: restore the whole
         // account, rather than trying to guess which nested objects a reward will mutate.
         var snapshot = JsonConvert.DeserializeObject<User>(JsonConvert.SerializeObject(user))!;
@@ -131,19 +132,24 @@ internal sealed class InterceptionService(User user, DateTime now, byte[]? nonce
         T result;
         try
         {
-            var reward = InterceptionHelper.Clear(user, type, id, damage);
-            user.ResetableData.InterceptionTickets--;
+            var rewards = new List<NetInterceptSingleBattleReward>(count);
+            for (int i = 0; i < count; i++)
+            {
+                var reward = InterceptionHelper.Clear(user, type, id, damage);
+                rewards.Add(new NetInterceptSingleBattleReward { Reward = reward.NormalReward, BonusReward = reward.BonusReward });
+            }
+            user.ResetableData.InterceptionTickets -= count;
             var progress = user.Interception ??= new();
             RecordDiaryStage(progress, type, id, damage);
             if (!fast)
                 progress.BestByBoss[BossKey(type, id)] = new InterceptionBest { Day = Day, Damage = Math.Max(Best(type, id)?.Damage ?? 0, damage) };
-            result = response(reward);
+            result = response(rewards);
             long created = Math.Max(now.AddHours(9).Ticks,
                 progress.Receipts.Select(r => r.CreatedAt).DefaultIfEmpty(0).Max() + 1);
             // Even nonce-less requests carry an outbox until mission progress is committed.
             var receipt = new InterceptionReceipt { Key = key, CreatedAt = created, Response = result.ToByteArray(), PendingTriggers =
-                [new TriggerModelNew { UserId = user.ID, Type = Trigger.InterceptClear, Value = 1, CreatedAt = created }] };
-            if (fast) receipt.PendingTriggers.Add(new TriggerModelNew { UserId = user.ID, Type = Trigger.InterceptStart, Value = 1, CreatedAt = created });
+                [new TriggerModelNew { UserId = user.ID, Type = Trigger.InterceptClear, Value = count, CreatedAt = created }] };
+            if (fast) receipt.PendingTriggers.Add(new TriggerModelNew { UserId = user.ID, Type = Trigger.InterceptStart, Value = count, CreatedAt = created });
             progress.Receipts.Insert(0, receipt);
             progress.Receipts = progress.Receipts.Take(64).ToList();
             JsonDb.Save();

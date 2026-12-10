@@ -10,16 +10,11 @@ public class SaveFieldObject : LobbyMessage
 
         ResSaveLostSectorFieldObject response = new();
 
-        if (user.LostSectorData[req.SectorId].Objects.ContainsKey(req.Object.PositionId))
-            user.LostSectorData[req.SectorId].Objects[req.Object.PositionId] = req.Object;
-        else
-            user.LostSectorData[req.SectorId].Objects.Add(req.Object.PositionId, req.Object);
-
-        if (req.Object.TeamPosition.Count != 0)
-        {
-            user.LostSectorData[req.SectorId].TeamPositions.Clear();
-            user.LostSectorData[req.SectorId].TeamPositions.AddRange(req.Object.TeamPosition);
-        }
+        var sector = user.LostSectorData[req.SectorId];
+        if (req.Object != null)
+            sector.Objects[req.Object.PositionId] = req.Object;
+        if (!string.IsNullOrEmpty(req.FieldJson))
+            sector.Json = req.FieldJson;
 
         await WriteDataAsync(response);
     }

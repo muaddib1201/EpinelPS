@@ -119,7 +119,7 @@ if (liveCopy)
         };
         int before = Items(id);
         var fast = await Fast(id, nonce);
-        Check(fast.Damage == damage && fast.TicketCount == tickets - 1 && fast.NormalReward.Item.Count > 0 && Items(id) > before, "real save copy did not settle");
+        Check(fast.Damage == damage && fast.TicketCount == tickets - 1 && fast.RewardList.Single().Reward.Item.Count > 0 && Items(id) > before, "real save copy did not settle");
         Console.WriteLine($"Live-save COPY only: damage={fast.Damage}, tickets={tickets}->{fast.TicketCount}, grantedItems={Items(id)-before}");
         Check(fast.Equals(await Fast(id, nonce)) && User(id).ResetableData.InterceptionTickets == tickets - 1, "real-save retry changed settlement");
     });
@@ -133,11 +133,11 @@ else if (!restarting)
     });
     await Test("the live Level D sequence returns recorded damage, real rewards and a spent ticket", async () => {
         var manual = await Clear(711, damage, nonce);
-        Check(manual.TicketCount == 2 && manual.NormalReward.Item.Count > 0 && (await HasRecord(711)).Clear, "manual clear not recorded");
+        Check(manual.TicketCount == 2 && manual.Reward.Reward.Item.Count > 0 && (await HasRecord(711)).Clear, "manual clear not recorded");
         int before = Items(711);
         var fast = await Fast(711, nonce);
         Check(fast.Result == FastClearResult.Success && fast.Damage == damage && fast.TicketCount == 1 && fast.MaxTicketCount == 3, "fast-clear damage or attempts wrong");
-        Check(fast.NormalReward.Item.Count > 0 && Items(711) - before == RewardCount(fast.NormalReward) + RewardCount(fast.BonusReward), "fast-clear rewards not credited");
+        Check(fast.RewardList.Single().Reward.Item.Count > 0 && Items(711) - before == RewardCount(fast.RewardList.Single().Reward) + RewardCount(fast.RewardList.Single().BonusReward), "fast-clear rewards not credited");
     });
     await Test("manual and fast-clear retries return their original receipts without extra rewards", async () => {
         int items = Items(711);
@@ -171,7 +171,7 @@ else if (!restarting)
         {
             await Read(id, "clear", new ReqClearIntercept { Intercept = type, InterceptId = boss, Damage = 100_000_000, BattleResult = 1 }, ResClearIntercept.Parser);
             var fast = await Read(id, "fastclear", new ReqFastClearIntercept { Intercept = type, InterceptId = boss }, ResFastClearIntercept.Parser);
-            Check(fast.Damage == 100_000_000 && fast.TicketCount == 1 && fast.NormalReward.Item.Count > 0, $"type {type} settlement incomplete");
+            Check(fast.Damage == 100_000_000 && fast.TicketCount == 1 && fast.RewardList.Single().Reward.Item.Count > 0, $"type {type} settlement incomplete");
         }
     });
     await Test("failed atomic save restores rewards, tickets, records and receipts before retry", async () => {
@@ -210,7 +210,7 @@ else if (!restarting)
         await Clear(719, 0);
         Check((await HasRecord(719)).Clear, "zero damage erased a completed battle");
         var fast = await Fast(719);
-        Check(fast.Result == FastClearResult.Success && fast.Damage == 0 && fast.TicketCount == 1 && fast.NormalReward != null, "zero tier settlement");
+        Check(fast.Result == FastClearResult.Success && fast.Damage == 0 && fast.TicketCount == 1 && fast.RewardList.Single().Reward != null, "zero tier settlement");
     });
     await Test("no-ticket manual clears cannot grant rewards or create a record", async () => {
         User(720).ResetableData.InterceptionTickets = 0;
