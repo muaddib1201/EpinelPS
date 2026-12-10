@@ -153,6 +153,19 @@ else if (!restarting)
         using var denied = await Send(711, "fastclear", FastReq());
         Check(!denied.IsSuccessStatusCode && User(711).ResetableData.InterceptionTickets == 0 && Items(711) == items, "negative attempt or excess reward");
     });
+    await Test("154 client batch clear charges each ticket once and replays all rewards", async () => {
+        const ulong id = 733;
+        await Clear(id, damage);
+        var batch = new ReqFastClearIntercept { InterceptId = 1, Count = 2 };
+        using var tooMany = await Send(id, "fastclear", new ReqFastClearIntercept { InterceptId = 1, Count = 3 });
+        Check(tooMany.StatusCode == HttpStatusCode.BadRequest && User(id).ResetableData.InterceptionTickets == 2, "partial charge");
+        int before = Items(id);
+        var reply = await Read(id, "fastclear", batch, ResFastClearIntercept.Parser, nonce);
+        Check(reply.RewardList.Count == 2 && reply.TicketCount == 0, "batch reward count or ticket count");
+        int granted = reply.RewardList.Sum(x => RewardCount(x.Reward) + RewardCount(x.BonusReward));
+        Check(Items(id) == before + granted, "batch grant mismatch");
+        Check(reply.Equals(await Read(id, "fastclear", batch, ResFastClearIntercept.Parser, nonce)) && Items(id) == before + granted, "batch replay changed settlement");
+    });
     await Test("a lower later manual score does not replace the day's highest damage", async () => {
         await Clear(712, damage);
         await Clear(712, 1000);
