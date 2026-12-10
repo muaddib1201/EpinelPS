@@ -16,7 +16,9 @@ typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPub
 await GameDataInitializer.InitializeGameData(new Progress<double>());
 var now = DateTimeOffset.Parse("2026-11-13T01:00:00Z");
 var current = new RemoteSoloRaidSeason(43, "승리의 여신", DateTimeOffset.Parse("2026-11-12T03:00:00Z"), DateTimeOffset.Parse("2026-11-18T20:00:00Z"));
-var future = new RemoteSoloRaidSeason(44, "Future Boss", DateTimeOffset.Parse("2026-12-10T03:00:00Z"), DateTimeOffset.Parse("2026-12-16T20:00:00Z"));
+var december = new RemoteSoloRaidSeason(44, "December Boss", DateTimeOffset.Parse("2026-12-10T03:00:00Z"), DateTimeOffset.Parse("2026-12-16T20:00:00Z"));
+var futureStart = DateTimeOffset.UtcNow.AddMonths(1);
+var future = new RemoteSoloRaidSeason(FutureData.SeasonNumber, "Future Boss", futureStart, futureStart.AddDays(7));
 var fallback = new SoloRaidSeasonConfig();
 string fixtures = Path.Combine(AppContext.BaseDirectory, "auto-sync-fixtures"); Directory.CreateDirectory(fixtures);
 int passed = 0, failed = 0, serial = 0;
@@ -52,6 +54,17 @@ await Test("current season matches a complete local preset group", () =>
 {
     var catalog = Catalog(); catalog.Apply(current, now);
     Check(catalog.Resolve(fallback, now)!.RaidId == 1000044 && !catalog.GetStatus(fallback, now).NeedsGameDataUpdate, "complete current Boss did not match");
+    return Task.CompletedTask;
+});
+await Test("the December pack contains a complete boss for season 44 when its battle window opens", () =>
+{
+    var catalog = Catalog();
+    catalog.Apply(current, now);
+    catalog.Apply(december, december.StartAt);
+    var active = catalog.Resolve(fallback, december.StartAt)!;
+    Check(active.StartAt == december.StartAt && active.EndAt == december.EndAt &&
+          data.SoloRaidManagerTable[active.RaidId].MonsterPreset == 10044 &&
+          !catalog.GetStatus(fallback, december.StartAt).NeedsGameDataUpdate, "December boss data incomplete");
     return Task.CompletedTask;
 });
 await Test("future Boss activates at the fixed start and survives offline reload", () =>
@@ -178,12 +191,14 @@ sealed class Reply(HttpStatusCode status, string html) : HttpMessageHandler
 sealed class FutureData : IDisposable
 {
     public const int ManagerId = 240044;
+    public const int SeasonNumber = 9000;
+    private const int PresetGroup = 10000 + SeasonNumber;
     private readonly GameData data; private readonly int[] ids;
     public FutureData(GameData value)
     {
-        data = value; data.SoloRaidManagerTable.Add(ManagerId, new SoloRaidManagerRecord { Id = ManagerId, MonsterPreset = 10044 });
+        data = value; data.SoloRaidManagerTable.Add(ManagerId, new SoloRaidManagerRecord { Id = ManagerId, MonsterPreset = PresetGroup });
         var copies = data.SoloRaidPresetTable.Values.Where(p => p.PresetGroupId == 10043).ToArray().Select(p =>
-        { var copy = JsonConvert.DeserializeObject<SoloRaidPresetRecord>(JsonConvert.SerializeObject(p))!; copy.Id += 1_000_000; copy.PresetGroupId = 10044; return copy; }).ToArray();
+        { var copy = JsonConvert.DeserializeObject<SoloRaidPresetRecord>(JsonConvert.SerializeObject(p))!; copy.Id += 1_000_000; copy.PresetGroupId = PresetGroup; return copy; }).ToArray();
         ids = copies.Select(p => p.Id).ToArray(); foreach (var copy in copies) data.SoloRaidPresetTable.Add(copy.Id, copy);
     }
     public void Dispose() { data.SoloRaidManagerTable.Remove(ManagerId); foreach (int id in ids) data.SoloRaidPresetTable.Remove(id); }
