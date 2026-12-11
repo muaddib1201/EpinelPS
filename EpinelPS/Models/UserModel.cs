@@ -276,6 +276,11 @@ public class User
     // Minigame data
     public Dictionary<int, TextAdventurePlusData> TextAdventurePlusDatas { get; set; } = [];
     public bool ShouldSerializeTextAdventurePlusDatas() => TextAdventurePlusDatas.Count != 0;
+    // Mecha Patrol Drift progress by event ID
+    public Dictionary<int, MpdData> MpdDatas { get; set; } = [];
+    public bool ShouldSerializeMpdDatas() => MpdDatas.Count != 0;
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public UserBirthday? Birthday { get; set; }
     public Dictionary<int,MiniGameScenarios> MiniGameScenarios { get;set;  } = new();
     public Dictionary<int, MiniGameAzxData> MiniGameAzxInfo { get; set; } = [];
     public Dictionary<int, MiniGameStoryChoice> MiniGameStoryChoice { get; set; } = [];

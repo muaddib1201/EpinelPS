@@ -717,6 +717,20 @@ public class GameData
     [LoadRecord("EventAZXAppleGameCutSceneTable.json", "Id")]
     public readonly Dictionary<int, EventAZXAppleGameCutSceneRecord_Raw> EventAZXAppleGameCutSceneTable = [];
 
+    // MiniGame Mecha Patrol Drift
+    [LoadRecord("EventMPDManagerTable.json", "Id")]
+    public readonly Dictionary<int, EventMPDManagerRecord_Raw> EventMPDManagerTable = [];
+    [LoadRecord("EventMPDMissionTable.json", "Id")]
+    public readonly Dictionary<int, EventMPDMissionRecord_Raw> EventMPDMissionTable = [];
+    [LoadRecord("EventMPDSkillTable.json", "Id")]
+    public readonly Dictionary<int, EventMPDSkillRecord_Raw> EventMPDSkillTable = [];
+    [LoadRecord("EventMPDCutsceneTable.json", "Id")]
+    public readonly Dictionary<int, EventMPDCutsceneRecord_Raw> EventMPDCutsceneTable = [];
+    [LoadRecord("EventMPDCharacterTable.json", "Id")]
+    public readonly Dictionary<int, EventMPDCharacterRecord_Raw> EventMPDCharacterTable = [];
+    [LoadRecord("EventMPDConfigTable.json", "Key")]
+    public readonly Dictionary<string, EventMPDConfigRecord_Raw> EventMPDConfigTable = [];
+
     //Is Land Breaker
     [LoadRecord("EventIslandBreakerBuffTable.json", "Id")]
     public readonly Dictionary<int, EventIslandBreakerBuffRecord_Raw> EventIslandBreakerBuffTable = [];

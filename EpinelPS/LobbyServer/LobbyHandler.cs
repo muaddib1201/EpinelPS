@@ -72,7 +72,15 @@ public static class LobbyHandler
         var progressionUser = ctx.Items["UserID"] is ulong actor ? JsonDb.GetUser(actor) : null;
         int? progressionStamp = progressionUser == null ? null : Ranking.RankingService.ProgressStamp(progressionUser);
 
-        if (!Handlers.TryGetValue(path, out var registered))
+        System.Type? handlerType = Handlers.TryGetValue(path, out var registered) ? registered.GetType() : null;
+        if (handlerType == null && Event.Minigame.Mpd.MpdRoutes.Resolve(path) is { } mpdHandler)
+        {
+            // Only some Mecha Patrol Drift paths are known; log the real one so it can be registered exactly.
+            Logging.WriteLine($"[LobbyHandler] {path} has no exact handler; using {mpdHandler.Name}", LogType.Warning);
+            handlerType = mpdHandler;
+        }
+
+        if (handlerType == null)
         {
             Logging.WriteLine($"[LobbyHandler] No handler for: {path}", LogType.Error);
             //ctx.Response.StatusCode = 404;
@@ -85,7 +93,7 @@ public static class LobbyHandler
         else
         {
             // LobbyMessage stores the current HTTP context and user ID on the instance.
-            var handler = (LobbyMessage)Activator.CreateInstance(registered.GetType())!;
+            var handler = (LobbyMessage)Activator.CreateInstance(handlerType)!;
             try
             {
                 await handler.HandleAsync(ctx);
