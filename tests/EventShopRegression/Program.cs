@@ -3,6 +3,7 @@ using EpinelPS;
 using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.LobbyServer;
+using EpinelPS.LobbyServer.Shop;
 using EpinelPS.Models;
 using EpinelPS.Utils;
 using Google.Protobuf;
@@ -47,12 +48,20 @@ foreach (var entry in events)
     if (shop.ShopTid != expected.Id || shop.ShopCategory != (int)expected.ShopCategory ||
         !shop.List.Select(p => p.ProductId).Order().SequenceEqual(products))
         throw new Exception($"Event {entry.Id} returned the wrong shop or products");
+    foreach (var offer in shop.List) ExpectOffer(offer, $"event {entry.Id}");
     mapped++;
     if (entry.EventSystemType == EventSystemType.StoryEvent) mappedStories++;
-    if (entry.Id is 40126 or 83502) Console.WriteLine($"Event {entry.Id} -> shop {shop.ShopTid}, {shop.List.Count} products");
+    if (entry.Id is 40126 or 83502 or 83602) Console.WriteLine($"Event {entry.Id} -> shop {shop.ShopTid}, {shop.List.Count} products");
 }
 if (mappedStories == 0 || mapped == mappedStories) throw new Exception("Missing mapped story or standalone shop fixtures");
 Console.WriteLine($"PASS: {mappedStories} story shops and {mapped - mappedStories} standalone shops returned their own catalog");
+
+// The main shops use the same product message.
+var mainShops = NormalShopHelper.GetAllShopData(user);
+if (mainShops.Count == 0) throw new Exception("Missing main shop fixtures");
+foreach (var shop in mainShops)
+    foreach (var offer in shop.List) ExpectOffer(offer, $"main shop {shop.ShopTid}");
+Console.WriteLine($"PASS: event shops and {mainShops.Count} main shops describe the goods and price of every offer");
 
 // Sky on the Rock opens the shop with the story EventId. Use two real token-priced offers.
 const int sky = 40126;
@@ -92,6 +101,18 @@ if ((await Buy(first)).Result == EventShopBuyProductResult.Success || Balance(st
     throw new Exception("An unmapped story purchase used the shortcut shop");
 data.EventStoryTable.Remove(story.Id);
 await ExpectEmpty(sky, "missing story record with a valid shortcut");
+
+// Since 154 the client draws and buys offers from these fields, not from its own table.
+void ExpectOffer(NetShopProductInfoData offer, string source)
+{
+    var product = data.ContentsShopProductTable[offer.ProductId];
+    if (offer.Order != product.ProductOrder || offer.BundleId != product.BundleId || offer.IsLimit != product.IsLimit ||
+        offer.GoodsType != (int)product.GoodsType || offer.GoodsId != product.GoodsId || offer.GoodsValue != product.GoodsValue ||
+        offer.PriceType != (int)product.PriceType || offer.PriceId != product.PriceId || offer.PriceValue != product.PriceValue ||
+        offer.DiscountedPrice != product.PriceValue || offer.ProductProb != product.ProductProb ||
+        offer.DiscountProbId != product.DiscountProbId || offer.AddMark != (int)product.AddMark)
+        throw new Exception($"{source} sent incomplete goods or price data for product {product.Id}: {offer}");
+}
 
 int Balance(int itemId) => user.Items.Where(item => item.ItemType == itemId).Sum(item => item.Count);
 

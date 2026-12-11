@@ -94,30 +94,42 @@ public static class NormalShopHelper
         {
             if (!GameData.Instance.ContentsShopProductTable.TryGetValue(selection.Value, out var product))
                 continue;
-            result.List.Add(new NetShopProductInfoData
-            {
-                Order = product.ProductOrder,
-                ProductId = product.Id,
-                BuyLimitCount = product.IsLimit ? product.BuyLimitCount : 0,
-                BuyCount = state.BuyCountsByOrder.GetValueOrDefault(product.ProductOrder),
-            });
+            result.List.Add(ToNetProduct(product, product.IsLimit ? product.BuyLimitCount : 0,
+                state.BuyCountsByOrder.GetValueOrDefault(product.ProductOrder)));
         }
         if (isMileage)
         {
             GetPinnedProducts(user, shop).ForEach(p =>
-                {
-                    result.List.Add(new NetShopProductInfoData
-                    {
-                        Order = p.ProductOrder,
-                        ProductId = p.Id,
-                        BuyLimitCount = p.BuyLimitCount,
-                        BuyCount = state.PinnedBuyCounts.GetValueOrDefault(p.Id),
-                    });
-                });
+                result.List.Add(ToNetProduct(p, p.BuyLimitCount, state.PinnedBuyCounts.GetValueOrDefault(p.Id))));
         }
 
         return result;
     }
+
+    /// <summary>
+    /// Describes one offer. Since 154 the client renders and buys from the goods and price sent here
+    /// instead of its own product table, so an offer without them breaks the whole shop screen.
+    /// </summary>
+    public static NetShopProductInfoData ToNetProduct(ContentsShopProductRecord product, int buyLimitCount, int buyCount) => new()
+    {
+        Order = product.ProductOrder,
+        ProductId = product.Id,
+        BuyLimitCount = buyLimitCount,
+        BuyCount = buyCount,
+        GoodsType = (int)product.GoodsType,
+        GoodsId = product.GoodsId,
+        GoodsValue = product.GoodsValue,
+        PriceType = (int)product.PriceType,
+        PriceId = product.PriceId,
+        PriceValue = product.PriceValue,
+        // Purchases charge the table price; no discount is rolled.
+        DiscountedPrice = product.PriceValue,
+        IsLimit = product.IsLimit,
+        BundleId = product.BundleId,
+        ProductProb = product.ProductProb,
+        DiscountProbId = product.DiscountProbId,
+        AddMark = (int)product.AddMark,
+    };
 
     private static long GetRenewAt(ContentsShopRecord shop, DateTime now)
     {

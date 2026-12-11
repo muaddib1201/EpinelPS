@@ -1,6 +1,7 @@
 using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.LobbyServer.Mission;
+using EpinelPS.LobbyServer.Shop;
 using EpinelPS.Utils;
 using log4net;
 using Newtonsoft.Json;
@@ -271,14 +272,7 @@ public static class EventShopHelper
                 .Where(csp => csp.BundleId == tableShop.BundleId).ToList().ForEach(csp =>
                 {
                     var buyCount = userBuyCounts.FirstOrDefault(x => x.ProductTid == csp.Id)?.BuyCount ?? 0;
-                    shop.List.Add(new NetShopProductInfoData
-                    {
-                        Order = csp.ProductOrder,
-                        ProductId = csp.Id,
-                        BuyLimitCount = csp.BuyLimitCount,
-                        BuyCount = buyCount,
-                        // Discount = csp.DiscountProbId,
-                    });
+                    shop.List.Add(NormalShopHelper.ToNetProduct(csp, csp.BuyLimitCount, buyCount));
                 });
 
             return shop;
