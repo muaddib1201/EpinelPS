@@ -261,9 +261,84 @@ foreach (string action in new[] { "list", "library" })
         return Task.CompletedTask;
     });
 
+// The game sends the material for one attempt and the number of attempts separately.
+foreach (var (material, loops) in new[] { (7150003, 1), (7150003, 2), (7150003, 3), (7150002, 6), (7150001, 4), (7150001, 15) })
+    await Run($"{loops} upgrade attempts with material {material} each cost ten and add their experience", async () =>
+    {
+        using var luck = ForceGreatSuccess(0);
+        var item = Upgradeable(201, level: 5, material, stock: 1000, gold: 1_000_000);
+        int gained = loops * Attempt(item, material).Exp;
+        var reply = await Upgrade(201, loops);
+        Reload();
+        item = Current().FavoriteItems.Single(i => i.FavoriteItemId == 201);
+        Check(item.Lv == 5 + gained / 3000 && item.Exp == gained % 3000, "wrong level or experience");
+        Check(Stock() == 1000 - loops * 10 && Current().Currency[CurrencyType.Gold] == 1_000_000 - gained * 10, "wrong material or gold cost");
+        Check(reply.LoopCount == loops && reply.ItemData.Count == Stock() && reply.FavoriteItem.Equals(item) &&
+            reply.Result == FavoriteItemGreatSuccessResult.Success, "reply does not match the saved upgrade");
+    });
+await Run("a great success stops early and only charges the attempts made", async () =>
+{
+    using var luck = ForceGreatSuccess(10000);
+    Upgradeable(201, level: 5, 7150003, stock: 30, gold: 1_000_000);
+    var reply = await Upgrade(201, 3);
+    Check(reply.Result == FavoriteItemGreatSuccessResult.GreatSuccess && reply.LoopCount == 1 && reply.FavoriteItem.Lv == 10, "wrong great success");
+    Check(Stock() == 20 && Current().Currency[CurrencyType.Gold] == 990_000, "unused attempts were charged");
+});
+await Run("reaching the maximum level stops early and only charges the attempts made", async () =>
+{
+    using var luck = ForceGreatSuccess(0);
+    Upgradeable(101, level: 14, 7150003, stock: 30, gold: 1_000_000);
+    var reply = await Upgrade(101, 3);
+    Check(reply.FavoriteItem.Lv == 15 && reply.LoopCount == 1 && Stock() == 20, "attempts beyond the maximum level were charged");
+});
+await Run("three attempts need exactly thirty materials", async () =>
+{
+    using var luck = ForceGreatSuccess(0);
+    Upgradeable(201, level: 5, 7150003, stock: 29, gold: 1_000_000);
+    await RejectUpgrade(3);
+    Current().Items.Single(i => i.Isn == 999).Count = 30;
+    await Upgrade(201, 3);
+    Check(Stock() == 0, "exact stock was not accepted");
+});
+await Run("too little gold or an invalid attempt count changes nothing", async () =>
+{
+    using var luck = ForceGreatSuccess(0);
+    Upgradeable(201, level: 5, 7150003, stock: 1000, gold: 29_999);
+    await RejectUpgrade(3);
+    Current().Currency[CurrencyType.Gold] = 1_000_000;
+    foreach (int loops in new[] { 0, -1, int.MaxValue }) await RejectUpgrade(loops);
+    foreach (int count in new[] { 0, -10, 1, 9, 30 }) await RejectUpgrade(3, count);
+});
+
 Console.WriteLine($"RESULT: {passes} passed, {failures} failed");
 return failures == 0 ? 0 : 1;
 
+NetUserFavoriteItemData Upgradeable(long id, int level, int material, int stock, long gold)
+{
+    var item = Current().FavoriteItems.Single(i => i.FavoriteItemId == id); item.Lv = level; item.Exp = 0;
+    Current().Items.Add(new DbItemData { Isn = 999, ItemType = material, Count = stock });
+    Current().Currency[CurrencyType.Gold] = gold;
+    return item;
+}
+int Stock() => Current().Items.SingleOrDefault(i => i.Isn == 999)?.Count ?? 0;
+FavoriteItemProbabilityRecord Attempt(NetUserFavoriteItemData item, int material) => data.FavoriteItemProbabilityTable.Values.Single(p =>
+    p.ProbabilityGroup == data.FavoriteItemTable[item.Tid].ProbabilityGroup && p.NeedItemId == material && item.Lv >= p.LevelMin && item.Lv <= p.LevelMax);
+async Task<ResIncreaseExpFavoriteItem> Upgrade(long id, int loops, int count = 10) => ResIncreaseExpFavoriteItem.Parser.ParseFrom(
+    await Send(account, "/favoriteitem/increaseexp", new ReqIncreaseExpFavoriteItem { FavoriteItemId = id, LoopCount = loops,
+        ItemData = new() { Isn = 999, Tid = Current().Items.Single(i => i.Isn == 999).ItemType, Count = count } }));
+async Task RejectUpgrade(int loops, int count = 10)
+{
+    string before = Snapshot(); bool rejected = false;
+    try { await Upgrade(201, loops, count); } catch (BadHttpRequestException) { rejected = true; }
+    Check(rejected && Snapshot() == before, $"invalid upgrade loops={loops} count={count} was accepted or changed the account");
+}
+IDisposable ForceGreatSuccess(int rate)
+{
+    var rows = data.FavoriteItemProbabilityTable.Values.ToArray();
+    var before = rows.Select(r => r.GreatSuccessRate).ToArray();
+    foreach (var row in rows) row.GreatSuccessRate = rate;
+    return new Cleanup(() => { for (int i = 0; i < rows.Length; i++) rows[i].GreatSuccessRate = before[i]; });
+}
 Task<ResComposeCollectionItem> Compose(params long[] ids) => ComposeAs(account, ids);
 async Task<ResComposeCollectionItem> ComposeAs(ulong user, long[] ids)
 {

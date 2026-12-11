@@ -45,13 +45,8 @@ public class IncreaseExpFavoriteItem : LobbyMessage
                 throw new BadHttpRequestException($"Material item with ISN {req.ItemData.Isn} not found", 404);
             }
 
-            if (req.LoopCount <= 0 || req.ItemData.Count < req.LoopCount || req.ItemData.Count % req.LoopCount != 0 || userItem.ItemType != req.ItemData.Tid)
+            if (req.LoopCount <= 0 || userItem.ItemType != req.ItemData.Tid)
                 throw new BadHttpRequestException("Invalid collection upgrade material or count.", 400);
-
-            if (userItem.Count < req.ItemData.Count)
-            {
-                throw new BadHttpRequestException($"Insufficient material. Required: {req.ItemData.Count}, Available: {userItem.Count}", 400);
-            }
 
             GameData.Instance.FavoriteItemTable.TryGetValue(favoriteItem.Tid, out FavoriteItemRecord? favoriteRecord);
             FavoriteItemProbabilityRecord? probabilityData = GetProbabilityData(favoriteItem.Lv, req.ItemData.Tid, favoriteRecord);
@@ -60,16 +55,32 @@ public class IncreaseExpFavoriteItem : LobbyMessage
                 throw new BadHttpRequestException($"Cannot upgrade at current level with this material", 400);
             }
 
+            // The client sends the material for one attempt; LoopCount is how many attempts to make.
+            if (req.ItemData.Count != probabilityData.NeedItemCount)
+                throw new BadHttpRequestException("Invalid collection upgrade material or count.", 400);
+
+            long requestedMaterial = (long)req.ItemData.Count * req.LoopCount;
+            if (userItem.Count < requestedMaterial)
+            {
+                throw new BadHttpRequestException($"Insufficient material. Required: {requestedMaterial}, Available: {userItem.Count}", 400);
+            }
+
             var ownedItem = favoriteItem;
             favoriteItem = ownedItem.Clone();
             int totalExpGained = 0;
             int actualLoopsUsed = 0;
+            int actualUseCount = 0;
             bool isGreatSuccess = false;
 
             // Process each loop individually
             for (int i = 0; i < req.LoopCount; i++)
             {
+                // A later level can cost more per attempt than the level the request started from.
+                if (userItem.Count - actualUseCount < probabilityData.NeedItemCount)
+                    break;
+
                 actualLoopsUsed++;
+                actualUseCount += probabilityData.NeedItemCount;
                 isGreatSuccess = CheckGreatSuccess(probabilityData.GreatSuccessRate);
 
                 if (isGreatSuccess)
@@ -94,8 +105,6 @@ public class IncreaseExpFavoriteItem : LobbyMessage
                 }
             }
 
-            // Calculate actual items used based on loops completed
-            int actualUseCount = (req.ItemData.Count / req.LoopCount) * actualLoopsUsed;
             int goldCost = totalExpGained * 10;
 
             // Apply costs and the new level only after validating both balances.
@@ -207,7 +216,8 @@ public class IncreaseExpFavoriteItem : LobbyMessage
 
         while (favoriteItem.Lv < maxLevel)
         {
-            int expRequired = GetExpRequiredForLevel(favoriteItem.Lv + 1, expRecords);
+            // Each row holds the experience to leave that level; the maximum level has none.
+            int expRequired = GetExpRequiredForLevel(favoriteItem.Lv, expRecords);
 
             if (favoriteItem.Exp >= expRequired && expRequired > 0)
             {
