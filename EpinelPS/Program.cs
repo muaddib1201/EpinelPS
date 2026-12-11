@@ -5,6 +5,7 @@ using EpinelPS.LobbyServer;
 using EpinelPS.Networking;
 using EpinelPS.Services;
 using EpinelPS.Utils;
+using EpinelPS.LobbyServer.Messenger;
 using EpinelPS.LobbyServer.Stage;
 using EpinelPS.LobbyServer.Soloraid;
 using log4net.Config;
@@ -50,6 +51,7 @@ internal class Program
             var soloRaidCatalog = new SoloRaidSeasonCatalog(() => GameData.Instance, SoloRaidSeasonCatalog.DefaultCachePath);
             soloRaidCatalog.LoadCache();
             SoloRaidSeasonSource.Bind(soloRaidCatalog);
+            var finalMessageIds = MessengerCompletion.FinalMessageIds();
             foreach (var user in JsonDb.Instance.Users)
             {
                 if (user.ManagedNpc != null) continue;
@@ -58,6 +60,9 @@ internal class Program
                     ClearStage.EnsureDefaultCharacters(user);
                 }
                 ClearStage.ReconcileMainQuests(user, logToConsole: false);
+                int restoredMessages = MessengerCompletion.RestoreFinished(user, finalMessageIds);
+                if (restoredMessages > 0)
+                    Logging.WriteLine($"[Messenger] Restored {restoredMessages} finished conversations for user {user.ID}");
                 MessengerMessageCreator.CreateAllEligibleOpeners(user, logToConsole: false);
             }
 

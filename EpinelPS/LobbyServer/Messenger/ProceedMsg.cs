@@ -62,6 +62,9 @@ public class ProceedMsg : LobbyMessage
 
         JsonDb.Save();
 
+        // Conversations whose opener was created by the server never reach /messenger/enter.
+        MessengerCompletion.RecordIfFinished(user, msgToSave.Value.Value);
+
         await WriteDataAsync(response);
     }
 }
