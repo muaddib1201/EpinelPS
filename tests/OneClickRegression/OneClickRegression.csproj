@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <!-- The test program doubles as a launcher that is too new. -->
+    <FileVersion>0.0.6.903</FileVersion>
+    <!-- Machine.cs touches the real system and is replaced by a fake here. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../tools/OneClick/Installation.cs;../../tools/OneClick/HostsFile.cs;../../tools/OneClick/ClientFiles.cs;../../tools/OneClick/Switcher.cs;../../tools/OneClick/IMachine.cs" LinkBase="OneClick" />
+  </ItemGroup>
+</Project>
