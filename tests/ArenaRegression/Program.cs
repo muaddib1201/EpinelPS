@@ -1002,7 +1002,7 @@ if (restarting)
 {
     await Test("championship uses local players, protects roster edits, plays 159 matches and rolls over", async () =>
     {
-        using (var more = GameContext.CreateNew()) ManagedNpcService.CreateBatch(more, 64, "cup-64", clock.Now.UtcDateTime);
+        using (var more = GameContext.CreateNew()) ManagedNpcService.CreateBatch(more, 150, "cup-64", clock.Now.UtcDateTime);
         if (Environment.GetEnvironmentVariable("NIKKE_CUP_FIXTURE") is { } file)
         {
             var legacy = JsonConvert.DeserializeObject<ChampionSeason>(File.ReadAllText(file))!;
@@ -1223,7 +1223,7 @@ if (restarting)
             && Active().LeagueLockedUtc == null,
             "season did not roll over or settled twice");
     });
-    await Test("admin steps through all 17 champion phases with client, replay, rollback and rollover checks", () =>
+    await Test("admin steps through all 26 champion phases with client, replay, rollback and rollover checks", () =>
         ChampionAdminChecks.Run(client.BaseAddress!, State, clock, save,
             () => stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!),
             () => Post<ResGetChampionArena>(7018, "arena/champion/get", new ReqGetChampionArena())));
