@@ -30,6 +30,10 @@ public class GameData
 
     public readonly Dictionary<string, FieldMapRecord> MapData = [];
 
+    [LoadRecord("ArenaChampionTable.json", "Id")]
+    public readonly Dictionary<int, ArenaChampionRecord> ChampionRules = [];
+    [LoadRecord("ArenaChampionTotalRankTable.json", "Id")]
+    public readonly Dictionary<int, ArenaChampionTotalRankRecord> ChampionRanks = [];
     [LoadRecord("ArenaTable.json", "Id")]
     public readonly Dictionary<int, ArenaRecord> Arenas = [];
     [LoadRecord("ArenaRewardTable.json", "MinRank")]

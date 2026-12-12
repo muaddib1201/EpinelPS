@@ -65,7 +65,18 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
             if (at > now) break;
             AccrueAll(at);
             if (at == World.NextDayUtc) { DailyRewards(at); World.NextDayUtc = World.NextDayUtc.AddDays(1); }
-            if (at == SeasonStart(World.Season + 1)) { SeasonRewards(at); World.Season++; }
+            if (at == SeasonStart(World.Season + 1))
+            {
+                // Qualify before resetting the special points table.
+                if (World.Championship != null)
+                {
+                    AdvanceChampionship(at);
+                    MailUnclaimedCheers(at);
+                    World.Championship = SeedChampionship(at, at.AddDays(14));
+                }
+                SeasonRewards(at);
+                World.Season++;
+            }
         }
         AccrueAll(now);
         foreach (var u in JsonDb.Instance.Users.Where(u => u.Arena != null))
@@ -74,6 +85,7 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
             if (a.Day < DayAt(now)) { a.Day = DayAt(now); a.RookieCount = 0; a.SpecialCount = 0; }
         }
         World.LastUtc = now;
+        AdvanceChampionship(now);
     }
 
     private void Enroll()

@@ -7,6 +7,6 @@ public class GetChampion : LobbyMessage
     {
         ReqGetChampionArena req = await ReadData<ReqGetChampionArena>();
 
-        await WriteDataAsync(ChampionArenaAvailability.Entry());
+        await WriteDataAsync(ArenaService.ReadChampion(GetUser(), RequestUtcNow));
     }
 }

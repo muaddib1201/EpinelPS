@@ -7,6 +7,9 @@ public sealed class ArenaWorld
     public DateTime LastUtc { get; set; }
     public DateTime NextDayUtc { get; set; }
     public int Season { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public ChampionSeason? Championship { get; set; }
+    public List<ChampionResult> ChampionResults { get; set; } = [];
 }
 
 // One receipt per Arena unlock and badge stream. Retain deleted sequences across client retries.

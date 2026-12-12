@@ -60,7 +60,7 @@ internal static class ArenaUnlockBadges
                 // Keep the unique history and saved receipt intact for a future reopening.
                 if (!badge.Unique && badge.Location == "13" &&
                     !candidates.Any(b => !b.Unique && b.Location == badge.Location) &&
-                    ChampionArenaAvailability.Entry().IsBan)
+                    JsonDb.Instance.Arena?.Championship == null)
                 {
                     Logging.WriteLine($"[ArenaBadgeWithheld] withheld banned Champion Arena unlock seq={badge.Seq}", LogType.Debug);
                     continue;

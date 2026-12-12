@@ -1,0 +1,43 @@
+﻿namespace EpinelPS.Models;
+
+// Persist snapshots rather than pointers into mutable character/team collections.
+public sealed class ChampionSeason
+{
+    public DateTime StartUtc { get; set; }
+    public DateTime EndUtc { get; set; }
+    public int Level { get; set; }
+    public int TeamCount { get; set; }
+    public List<ChampionSeed> Players { get; set; } = [];
+    public List<ChampionMatch> Matches { get; set; } = [];
+    public List<ChampionCheer> Cheers { get; set; } = [];
+    public bool Settled { get; set; }
+}
+
+public sealed class ChampionSeed
+{
+    public long Id { get; set; }
+    public int Seed { get; set; }
+    public int Group { get; set; }
+    public long Points { get; set; }
+    public bool Npc { get; set; }
+    public int LastFinish { get; set; }
+    public byte[] Profile { get; set; } = [];
+    public List<ChampionLineup> Lineups { get; set; } = [];
+}
+
+public sealed record ChampionLineup(int Stage, DateTime? SavedUtc, List<ChampionSlot> Slots);
+public sealed record ChampionSlot(int Round, int Slot, long Csn, int Tid, int Costume, int Power, int Burst);
+public sealed class ChampionMatch
+{
+    public byte[] Id { get; set; } = [];
+    public int Size { get; set; } // 0 = round robin
+    public int Index { get; set; }
+    public long Red { get; set; }
+    public long Blue { get; set; }
+    public long Winner { get; set; }
+    public List<ChampionRound> Rounds { get; set; } = [];
+}
+public sealed record ChampionRound(int Round, int RedPower, int BluePower, long Winner);
+public sealed record ChampionCheer(long User, byte[] Match, long Pick, bool Claimed = false);
+public sealed record ChampionFinish(long Id, int Place, int Condition, byte[] Profile);
+public sealed record ChampionResult(DateTime StartUtc, DateTime CompletedUtc, List<ChampionFinish> Standings);

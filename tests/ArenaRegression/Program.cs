@@ -203,7 +203,7 @@ if (restarting)
 }
 else
 {
-    await Test("unimplemented champion entry is terminally closed instead of a successful empty season", async () =>
+    await Test("champion entry without qualifying standings is closed instead of a successful empty season", async () =>
     {
         var entry = await Post<ResGetChampionArena>(7001, "arena/champion/get", new ReqGetChampionArena());
         Check(entry.IsBan && entry.BanInfo != null, "champion entry still reports an available tournament");

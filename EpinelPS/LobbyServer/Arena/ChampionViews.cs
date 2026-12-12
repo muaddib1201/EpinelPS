@@ -1,0 +1,144 @@
+﻿using EpinelPS.Database;
+using EpinelPS.Data;
+using Google.Protobuf;
+using Google.Protobuf.WellKnownTypes;
+using Stage = NetChampionArenaTeamSetStage;
+using PhaseType = ChampionArenaScheduleType;
+
+namespace EpinelPS.LobbyServer.Arena;
+
+internal sealed partial class ArenaService
+{
+    internal static ResGetChampionArena ReadChampion(User owner, DateTime utc)
+    {
+        lock (owner)
+        lock (JsonDb.SaveLock)
+        {
+            var world = JsonDb.Instance.Arena;
+            if (world == null || JsonDb.GetUser(owner.ID) != owner || owner.IsBanned)
+                return ChampionArenaAvailability.Entry();
+            if (world.LastUtc > utc) utc = world.LastUtc;
+            var service = new ArenaService(owner, utc, null);
+            if (world.Championship is { } c)
+            {
+                if (utc < c.EndUtc && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
+                    return service.ChampionEntry();
+            }
+            else if (JsonDb.Instance.Users.Count(p => p.Arena?.SpecialJoinedUtc != null && Points(p) > 0) < 8)
+                return ChampionArenaAvailability.Entry();
+            return service.Execute(service.ChampionEntry);
+        }
+    }
+
+    internal ResGetChampionArena ChampionEntry()
+    {
+        var end = SeasonStart(World.Season + 1);
+        if (World.Championship == null && end - now >= TimeSpan.FromDays(1))
+            World.Championship = SeedChampionship(now, end);
+        if (World.Championship == null) return ChampionArenaAvailability.Entry();
+        var p = Cup.Players.Find(p => p.Id == Viewer);
+        var phase = Phase(Cup, now);
+        var stage = EditingStage(phase.Type);
+        var size = CheerSize(phase.Type);
+        var badge = new NetChampionArenaBadgeData
+        {
+            Schedule = Calendar(phase.Type, phase.Start, phase.End),
+            NextSchedule = phase.Index + 1 < Phases.Length
+                ? Calendar(Phases[phase.Index+1].Type, phase.End,
+                    phase.Index+2 < Phases.Length ? At(Cup, Phases[phase.Index+2].Hour) : Cup.EndUtc)
+                : Calendar(PhaseType.Season, Cup.EndUtc, Cup.EndUtc.AddDays(14)),
+            CurrentOrLastSeasonStartAt = Timestamp.FromDateTime(Cup.StartUtc),
+            CanTeamSet = p != null && stage.HasValue && CanEdit(Cup, p, stage.Value),
+            TeamSetStage = phase.Type >= PhaseType.TeamSet2 ? Stage.Tournament2 :
+                phase.Type >= PhaseType.TeamSet8 ? Stage.Tournament8 : Stage.League,
+            MostLatestTeamSetSaveInfo = SaveInfo(p),
+            HasUncheckedBetting = PendingCheer() != null,
+            HasBetCurrentRound = size != 0 && Cup.Matches.Any(m => m.Size == size && MyCheer(m) != null),
+            ChampionArenaContentsState = ChampionArenaContentsState.Success
+        };
+        return new() { Group = p?.Group ?? 0, Schedule = badge.Schedule.Clone(), BadgeData = badge,
+            ChampionArenaContentsState = ChampionArenaContentsState.Success };
+    }
+
+    private static NetChampionArenaSchedule Calendar(PhaseType type, DateTime from, DateTime until) =>
+        new() { ScheduleType = type, Schedules = { new NetSchedule { OnlyOnce = new NetOnlyOnceSchedule
+            { StartAt = from.Ticks, EndAt = until.Ticks } } } };
+
+    private int ViewGroup(int group) => group > 0 ? group : Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
+    private NetChampionArenaGroupUserData GroupPlayer(ChampionSeed player) => new()
+    {
+        UserWithLastSeasonRankCondition = ChampionUser(player),
+        Characters = { Lineup(player, Stage.League).Slots.GroupBy(s => s.Round).Select(t =>
+        {
+            var lead = t.MaxBy(s => s.Power)!;
+            return new NetRoundRepresentativeCharacter { Round = lead.Round, CharacterTableId = lead.Tid,
+                Level = Cup.Level, Combat = t.Sum(s => s.Power), CostumeTableId = lead.Costume };
+        }) }
+    };
+    internal ResGetChampionArenaGroupList Groups(int group) =>
+        new() { GroupUsers = { Cup.Players.Where(p => p.Group == ViewGroup(group)).Select(GroupPlayer) } };
+    internal ResGetChampionArenaGroupResultList GroupResult(int group) => new()
+    {
+        User = { LeagueOrder(Cup, ViewGroup(group)).Select((p,i) => new NetChampionArenaGroupRanker
+        {
+            Rank = i+1, GroupUser = GroupPlayer(p), WinCount = LeagueWins(Cup,p.Id),
+            LoseCount = Cup.Matches.Count(m => m.Size == 0 && m.Winner != 0 && m.Winner != p.Id && (m.Red == p.Id || m.Blue == p.Id))
+        }) }
+    };
+
+    private static ChampionArenaBattleType MatchType(int size) => size switch
+    {
+        8 => ChampionArenaBattleType.Battle8, 4 => ChampionArenaBattleType.Battle4, _ => ChampionArenaBattleType.Battle2
+    };
+    private NetChampionArenaMatch MatchView(ChampionMatch m) => new()
+    {
+        Type = MatchType(m.Size), MatchId = ByteString.CopyFrom(m.Id), RedUser = ChampionUser(Seed(Cup,m.Red)),
+        BlueUser = ChampionUser(Seed(Cup,m.Blue)), WinnerUsn = m.Winner, IsMatch = m.Winner != 0,
+        TournamentGroupId = 1, MatchGroupId = m.Index
+    };
+
+    internal ResChampionArenaMatchList Knockout() => new()
+    {
+        TournamentGroup = 1, Matches = { Cup.Matches.Where(m => m.Size > 0).Select(MatchView) },
+        BettingHistory = CurrentPick(), NonReceivedBettingHistory = PendingCheer(), BettingMatchGroup = 1
+    };
+    internal ResChampionArenaFinalList Finals() => new()
+    {
+        Matches = { Cup.Matches.Where(m => m.Size == 2).Select(MatchView) },
+        BettingHistory = CurrentPick(), NonReceivedBettingHistory = PendingCheer()
+    };
+    internal ResChampionArenaLastMatch LastChampionMatch()
+    {
+        var match = Cup.Matches.LastOrDefault(m => m.Size > 0 && m.Winner != 0 && (m.Red == Viewer || m.Blue == Viewer));
+        return new() { MatchId = match == null ? ByteString.Empty : ByteString.CopyFrom(match.Id) };
+    }
+
+    internal ResTopRankChampionArena ChampionRanking()
+    {
+        var result = new ResTopRankChampionArena();
+        if (World.ChampionResults.LastOrDefault() is not { } last) return result;
+        foreach (var r in last.Standings)
+        {
+            var total = GameData.Instance.ChampionRanks.Values.Where(t => (int)t.ConditionType == r.Condition)
+                .OrderBy(t => t.Priority).FirstOrDefault(t =>
+                    World.ChampionResults.Count(s => s.Standings.Any(p => p.Id == r.Id && p.Condition >= r.Condition)) >= t.ConditionValue);
+            var row = new NetChampionArenaData { Rank = r.Place, User = NetWholeUserData.Parser.ParseFrom(r.Profile),
+                TotalRankId = total?.Id ?? 0, CreatedAt = last.CompletedUtc.Ticks };
+            result.Rankers.Add(row);
+            if (r.Id == Viewer) result.UserRank = row;
+        }
+        return result;
+    }
+
+    // The native client expects an opaque simulation file. Expose round outcomes without a fictitious download URL.
+    private static IEnumerable<NetChampionArenaReplay> Results(ChampionMatch m) => m.Rounds.Select(r =>
+        new NetChampionArenaReplay { Round = r.Round, RedUsn = m.Red, BlueUsn = m.Blue, WinnerUsn = r.Winner,
+            LoserUsn = r.Winner == m.Red ? m.Blue : m.Red });
+    internal ResGetChampionArenaReplay RoundResults(ByteString matchId) => new() { Replays = { Results(FindMatch(matchId)) } };
+    internal ResGetChampionArenaGroupReplay LeagueResults() => new()
+    {
+        Matches = { Cup.Matches.Where(m => m.Size == 0 && m.Winner != 0 && (m.Red == Viewer || m.Blue == Viewer))
+            .Select(m => new NetChampionArenaGroupData { IsWin = m.Winner == Viewer,
+                Enemy = ChampionUser(Seed(Cup, m.Red == Viewer ? m.Blue : m.Red)), Replays = { Results(m) } }) }
+    };
+}

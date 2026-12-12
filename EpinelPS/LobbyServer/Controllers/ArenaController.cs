@@ -8,7 +8,7 @@ namespace EpinelPS.LobbyServer.Controllers;
 
 [ApiController]
 [Route("/v1/arena")]
-public sealed class ArenaController(IUserService users, TimeProvider? clock = null) : ControllerBase
+public sealed partial class ArenaController(IUserService users, TimeProvider? clock = null) : ControllerBase
 {
     [HttpPost("get")]
     public ActionResult<ResGetArena> Get([FromBodyProtobuf] ReqGetArena req) => Run(s => s.Get());
@@ -51,8 +51,8 @@ public sealed class ArenaController(IUserService users, TimeProvider? clock = nu
     [HttpPost("special/getpointranklist")]
     public ActionResult<ResGetSpecialArenaPointRankList> PointRank([FromBodyProtobuf] ReqGetSpecialArenaPointRankList req) => Run(s => s.PointRank());
     [HttpPost("getbaninfo")]
-    public ActionResult<ResGetArenaBanInfo> BanInfo([FromBodyProtobuf] ReqGetArenaBanInfo req) => Run(_ => new ResGetArenaBanInfo {
-        ChampionArenaBanInfo = ChampionArenaAvailability.BanInfo() });
+    public ActionResult<ResGetArenaBanInfo> BanInfo([FromBodyProtobuf] ReqGetArenaBanInfo req) => Run(s => new ResGetArenaBanInfo {
+        ChampionArenaBanInfo = s.ChampionEntry().BanInfo });
     [HttpPost("replay")]
     public ActionResult<ResGetArenaReplay> Replay([FromBodyProtobuf] ReqGetArenaReplay req) => Run(_ => new ResGetArenaReplay());
     [HttpPost("special/getreplaypopup")]

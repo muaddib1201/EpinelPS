@@ -11,7 +11,7 @@ public class GetArenaBanInfo : LobbyMessage
 
         ResGetArenaBanInfo response = new()
         {
-            ChampionArenaBanInfo = ChampionArenaAvailability.BanInfo()
+            ChampionArenaBanInfo = ArenaService.ReadChampion(GetUser(), RequestUtcNow).BanInfo
         };
 
         await WriteDataAsync(response);

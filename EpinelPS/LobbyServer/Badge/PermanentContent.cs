@@ -12,7 +12,7 @@ public class PermanentContent : LobbyMessage
         User user = GetUser();
 
         ResPermanentContentBadgeData response = new();
-        response.ChampionArenaBadgeData = ChampionArenaAvailability.BadgeData();
+        response.ChampionArenaBadgeData = ArenaService.ReadChampion(user, RequestUtcNow).BadgeData;
         response.SoloRaidMuseumBadgeData = new();
         response.TodaySoloRaidNormalPlayCount = SoloRaidHelper.GetTodayNormalPlayCount(user);
         if (ArenaService.ArenaBadgeEntry(user) is { } arena)
