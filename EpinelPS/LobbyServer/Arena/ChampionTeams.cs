@@ -122,10 +122,10 @@ internal sealed partial class ArenaService
         seed?.Lineups.LastOrDefault(t => t.SavedUtc.HasValue) is { } t
             ? new() { Stage = (CupStage)t.Stage, SavedAt = Timestamp.FromDateTime(t.SavedUtc!.Value) } : null;
 
-    private static NetChampionArenaUser ChampionUser(ChampionSeed seed)
+    private static NetChampionArenaUser ChampionUser(ChampionSeed seed, CupStage stage)
     {
         var profile = NetWholeUserData.Parser.ParseFrom(seed.Profile);
-        profile.TeamCombat = seed.Lineups.Last().Slots.Sum(s => s.Power);
+        profile.TeamCombat = Lineup(seed, stage).Slots.Sum(s => s.Power);
         return new() { User = profile, LastSeasonRankCondition = (NetChampionArenaUser.Types.ChampionArenaSeasonRankCondition)seed.LastFinish };
     }
 
@@ -133,7 +133,7 @@ internal sealed partial class ArenaService
     {
         if (!System.Enum.IsDefined(req.Stage)) throw new BadHttpRequestException("Unknown roster stage.",400);
         var player = Seed(Cup, req.Usn == 0 ? Viewer : req.Usn);
-        var result = new ResGetChampionArenaProfile { UserWithLastSeasonRankCondition = ChampionUser(player) };
+        var result = new ResGetChampionArenaProfile { UserWithLastSeasonRankCondition = ChampionUser(player, req.Stage) };
         foreach (var team in Lineup(player, req.Stage).Slots.GroupBy(c => c.Round))
             result.Teams.Add(new NetChampionArenaTeamData { Round = team.Key,
                 Slots = { team.Select(c => new NetChampionArenaTeamSlot { Tid = c.Tid, Lv = Cup.Level,

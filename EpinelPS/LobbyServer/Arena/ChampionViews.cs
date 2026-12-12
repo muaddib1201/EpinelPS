@@ -69,7 +69,7 @@ internal sealed partial class ArenaService
     private int ViewGroup(int group) => group > 0 ? group : Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
     private NetChampionArenaGroupUserData GroupPlayer(ChampionSeed player) => new()
     {
-        UserWithLastSeasonRankCondition = ChampionUser(player),
+        UserWithLastSeasonRankCondition = ChampionUser(player, CupStage.League),
         Characters = { Lineup(player, CupStage.League).Slots.GroupBy(s => s.Round).Select(t =>
         {
             var lead = t.MaxBy(s => s.Power)!;
@@ -94,8 +94,8 @@ internal sealed partial class ArenaService
     };
     private NetChampionArenaMatch MatchView(ChampionMatch m) => new()
     {
-        Type = MatchType(m.Size), MatchId = ByteString.CopyFrom(m.Id), RedUser = ChampionUser(Seed(Cup,m.Red)),
-        BlueUser = ChampionUser(Seed(Cup,m.Blue)), WinnerUsn = m.Winner, IsMatch = m.Winner != 0,
+        Type = MatchType(m.Size), MatchId = ByteString.CopyFrom(m.Id), RedUser = ChampionUser(Seed(Cup,m.Red), StageFor(m)),
+        BlueUser = ChampionUser(Seed(Cup,m.Blue), StageFor(m)), WinnerUsn = m.Winner, IsMatch = m.Winner != 0,
         TournamentGroupId = 1, MatchGroupId = m.Index
     };
 
@@ -141,6 +141,6 @@ internal sealed partial class ArenaService
     {
         Matches = { Cup.Matches.Where(m => m.Size == 0 && m.Winner != 0 && (m.Red == Viewer || m.Blue == Viewer))
             .Select(m => new NetChampionArenaGroupData { IsWin = m.Winner == Viewer,
-                Enemy = ChampionUser(Seed(Cup, m.Red == Viewer ? m.Blue : m.Red)), Replays = { Results(m) } }) }
+                Enemy = ChampionUser(Seed(Cup, m.Red == Viewer ? m.Blue : m.Red), StageFor(m)), Replays = { Results(m) } }) }
     };
 }

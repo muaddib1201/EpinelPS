@@ -60,10 +60,44 @@ internal sealed partial class ArenaService
         return checked((int)(squad.Sum(c => (long)c.Power) * (9400 + variation) * (85 + covered * 5) / 1000000));
     }
 
+    private static CupStage StageFor(ChampionMatch m) => m.Size switch
+    {
+        0 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8
+    };
+
+    // Reorder intact squads once, using only the opponent's previous locked roster.
+    // Never inspect current edits, the match seed or the simulated outcome.
+    private static void PrepareNpcTeams(ChampionSeason cup, int size, int hour, DateTime utc)
+    {
+        if (utc < At(cup, hour)) return;
+        var previous = size == 8 ? CupStage.League : CupStage.Tournament8;
+        foreach (var match in cup.Matches.Where(m => m.Size == size && m.Winner == 0))
+        foreach (var id in new[] { match.Red, match.Blue })
+        {
+            var p = Seed(cup, id);
+            var stage = (int)StageFor(match);
+            if (!p.Npc || p.Lineups.Any(l => l.Stage >= stage)) continue;
+            var opponent = Seed(cup, id == match.Red ? match.Blue : match.Red);
+            var targets = Lineup(opponent, previous).Slots.GroupBy(s => s.Round)
+                .Select(g => (Round: g.Key, Power: g.Sum(s => (long)s.Power)))
+                .OrderByDescending(t => t.Power);
+            var own = Lineup(p, previous).Slots.GroupBy(s => s.Round)
+                .OrderBy(g => g.Sum(s => (long)s.Power)).ToList();
+            var slots = new List<ChampionSlot>();
+            foreach (var target in targets)
+            {
+                var pick = own.FirstOrDefault(g => g.Sum(s => (long)s.Power) >= target.Power) ?? own[0];
+                slots.AddRange(pick.Select(s => s with { Round = target.Round }));
+                own.Remove(pick);
+            }
+            p.Lineups.Add(new(stage, At(cup, hour), slots.OrderBy(s => s.Round).ThenBy(s => s.Slot).ToList()));
+        }
+    }
+
     private static void Play(ChampionSeason cup, ChampionMatch match)
     {
         if (match.Winner != 0) return;
-        var stage = match.Size switch { 0 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8 };
+        var stage = StageFor(match);
         var a = Lineup(Seed(cup, match.Red), stage);
         var b = Lineup(Seed(cup, match.Blue), stage);
         int wins = 0, needed = cup.TeamCount / 2 + 1;
@@ -109,6 +143,8 @@ internal sealed partial class ArenaService
         }
         foreach (var (size, hour) in new[] { (8, 192), (4, 240), (2, 312) })
         {
+            if (size == 8) PrepareNpcTeams(c, size, 120, utc);
+            if (size == 2) PrepareNpcTeams(c, size, 264, utc);
             if (utc < At(c, hour)) return;
             var matches = c.Matches.Where(m => m.Size == size).OrderBy(m => m.Index).ToArray();
             foreach (var m in matches) Play(c, m);

@@ -44,7 +44,7 @@ internal sealed partial class ArenaService
     private NetChampionArenaBettingHistory History(ChampionMatch m) => new()
     {
         MatchId = ByteString.CopyFrom(m.Id), MatchType = MatchType(m.Size), RedUsn = m.Red, BlueUsn = m.Blue,
-        Winner = ChampionUser(Seed(Cup,m.Winner)), Loser = ChampionUser(Seed(Cup,m.Winner == m.Red ? m.Blue : m.Red)),
+        Winner = ChampionUser(Seed(Cup,m.Winner), StageFor(m)), Loser = ChampionUser(Seed(Cup,m.Winner == m.Red ? m.Blue : m.Red), StageFor(m)),
         HasJoinedBetting = MyCheer(m) != null, IsBettingSuccess = MyCheer(m)?.Pick == m.Winner
     };
     internal ResChampionArenaBettingHistory CheerHistory() => new()
@@ -57,7 +57,7 @@ internal sealed partial class ArenaService
         var m = FindMatch(id);
         NetChampionArenaBettingInfo Side(long side) => new()
         {
-            UserWithLastSeasonRankCondition = ChampionUser(Seed(Cup,side)),
+            UserWithLastSeasonRankCondition = ChampionUser(Seed(Cup,side), StageFor(m)),
             BettingCount = Cup.Cheers.Count(b => b.Pick == side && b.Match.SequenceEqual(m.Id))
         };
         var reply = new ResGetChampionArenaBetting { RedUser = Side(m.Red), BlueUser = Side(m.Blue), BettingUsn = MyCheer(m)?.Pick ?? 0 };

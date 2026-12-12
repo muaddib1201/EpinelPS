@@ -1038,8 +1038,17 @@ if (restarting)
         Hour(130);
         var league = await Post<ResGetChampionArenaGroupResultList>(human,"arena/champion/getgroupresultlist",new ReqGetChampionArenaGroupResultList());
         Check(league.User.Count == 4 && league.User.All(u => u.WinCount+u.LoseCount == 3), "league");
+        Check(Active().Players.Where(p => p.Npc).All(p => p.Lineups.Count == 2 &&
+            p.Lineups[1].Stage == 100 && p.Lineups[1].Slots.Select(s => s.Csn).Order()
+                .SequenceEqual(p.Lineups[0].Slots.Select(s => s.Csn).Order())), "NPC quarterfinal squads");
+        (teams.Teams[0].TeamNumber, teams.Teams[1].TeamNumber) = (2, 1);
         var stage = await Post<ResSetChampionArenaTeam>(human,"arena/champion/setteam",teams);
         Check(stage.MostLatestTeamSetSaveInfo.Stage == NetChampionArenaTeamSetStage.Tournament8, "second edit");
+        var oldView = await Post<ResGetChampionArenaProfile>(human,"arena/champion/getprofile",new ReqGetChampionArenaProfile());
+        var newView = await Post<ResGetChampionArenaProfile>(human,"arena/champion/getprofile",
+            new ReqGetChampionArenaProfile { Stage = NetChampionArenaTeamSetStage.Tournament8 });
+        Check(oldView.Equals(profile) && newView.Teams[0].Slots[0].Tid == profile.Teams[1].Slots[0].Tid,
+            "stage history changed after edit");
         Hour(175);
         var pairs = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
         Check(pairs.Matches.Count == 4 && pairs.Matches.All(m => m.WinnerUsn == 0), "premature or missing bracket");
@@ -1065,6 +1074,9 @@ if (restarting)
             Player(victor).Currency[CurrencyType.Gold] == balance + prize.Reward.Currency.Single().Value, "double award");
         Hour(270);
         var finals = await Post<ResChampionArenaFinalList>(human,"arena/champion/finallist",new ReqChampionArenaFinalList());
+        var duel = Active().Matches.Single(m => m.Size == 2);
+        Check(Active().Players.Where(p => p.Npc).All(p => p.Lineups.Count ==
+            (p.Id == duel.Red || p.Id == duel.Blue ? 3 : 2)), "NPC final edit eligibility");
         var finalist = (ulong)finals.Matches.Single().RedUser.User.Usn;
         Check((await Post<ResGetChampionArena>(finalist,"arena/champion/get",new ReqGetChampionArena())).BadgeData.CanTeamSet, "final roster window");
         Hour(320);
