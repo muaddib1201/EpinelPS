@@ -3,7 +3,7 @@ using System.Text;
 using System.Buffers.Binary;
 using EpinelPS.Data;
 using EpinelPS.Database;
-using Stage = NetChampionArenaTeamSetStage;
+using CupStage = NetChampionArenaTeamSetStage;
 using PhaseType = ChampionArenaScheduleType;
 
 namespace EpinelPS.LobbyServer.Arena;
@@ -29,13 +29,13 @@ internal sealed partial class ArenaService
         return (Phases[i].Type, At(cup, Phases[i].Hour), i + 1 < Phases.Length ? At(cup, Phases[i+1].Hour) : cup.EndUtc, i);
     }
 
-    private static Stage? EditingStage(PhaseType type) => type switch
+    private static CupStage? EditingStage(PhaseType type) => type switch
     {
-        PhaseType.TeamSet => Stage.League, PhaseType.TeamSet8 => Stage.Tournament8,
-        PhaseType.TeamSet2 => Stage.Tournament2, _ => null
+        PhaseType.TeamSet => CupStage.League, PhaseType.TeamSet8 => CupStage.Tournament8,
+        PhaseType.TeamSet2 => CupStage.Tournament2, _ => null
     };
-    private static bool CanEdit(ChampionSeason cup, ChampionSeed p, Stage stage) =>
-        stage != Stage.Tournament2 || cup.Matches.Any(m => m.Size == 2 && (m.Blue == p.Id || m.Red == p.Id));
+    private static bool CanEdit(ChampionSeason cup, ChampionSeed p, CupStage stage) =>
+        stage != CupStage.Tournament2 || cup.Matches.Any(m => m.Size == 2 && (m.Blue == p.Id || m.Red == p.Id));
     private static int CheerSize(PhaseType type) => type switch
     {
         PhaseType.Betting8 => 8, PhaseType.Betting4 => 4, PhaseType.Betting2 => 2, _ => 0
@@ -63,7 +63,7 @@ internal sealed partial class ArenaService
     private static void Play(ChampionSeason cup, ChampionMatch match)
     {
         if (match.Winner != 0) return;
-        var stage = match.Size switch { 0 => Stage.League, 2 => Stage.Tournament2, _ => Stage.Tournament8 };
+        var stage = match.Size switch { 0 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8 };
         var a = Lineup(Seed(cup, match.Red), stage);
         var b = Lineup(Seed(cup, match.Blue), stage);
         int wins = 0, needed = cup.TeamCount / 2 + 1;

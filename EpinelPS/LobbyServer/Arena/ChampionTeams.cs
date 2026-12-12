@@ -3,7 +3,7 @@ using EpinelPS.Database;
 using EpinelPS.Utils;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
-using Stage = NetChampionArenaTeamSetStage;
+using CupStage = NetChampionArenaTeamSetStage;
 
 namespace EpinelPS.LobbyServer.Arena;
 
@@ -13,7 +13,7 @@ internal sealed partial class ArenaService
     private ChampionSeason Cup => World.Championship ?? throw new BadHttpRequestException("No active championship.", 409);
     private static ChampionSeed Seed(ChampionSeason cup, long id) =>
         cup.Players.FirstOrDefault(p => p.Id == id) ?? throw new BadHttpRequestException("Unknown entrant.", 404);
-    private static ChampionLineup Lineup(ChampionSeed seed, Stage stage) =>
+    private static ChampionLineup Lineup(ChampionSeed seed, CupStage stage) =>
         seed.Lineups.Last(l => l.Stage <= (int)stage);
 
     private ChampionSeason? SeedChampionship(DateTime start, DateTime end)
@@ -100,7 +100,7 @@ internal sealed partial class ArenaService
 
     private static NetChampionArenaTeamSetSaveInfo? SaveInfo(ChampionSeed? seed) =>
         seed?.Lineups.LastOrDefault(t => t.SavedUtc.HasValue) is { } t
-            ? new() { Stage = (Stage)t.Stage, SavedAt = Timestamp.FromDateTime(t.SavedUtc!.Value) } : null;
+            ? new() { Stage = (CupStage)t.Stage, SavedAt = Timestamp.FromDateTime(t.SavedUtc!.Value) } : null;
 
     private static NetChampionArenaUser ChampionUser(ChampionSeed seed)
     {

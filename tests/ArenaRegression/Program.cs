@@ -993,6 +993,86 @@ else
         finally { clock.Now = firstVisit; }
     });
 }
+if (restarting)
+{
+    await Test("championship uses local players, protects roster edits, plays 19 matches and rolls over", async () =>
+    {
+        const ulong human = 7018, spectator = 7016;
+        ChampionSeason Active() => State().Arena!.Championship!;
+        DateTime start = State().Arena!.LastUtc;
+        clock.Now = new DateTimeOffset(DateTime.SpecifyKind(start, DateTimeKind.Utc));
+        var users = State().Users.Where(u => u.Arena?.SpecialJoinedUtc != null && !u.IsBanned).ToList();
+        Console.WriteLine($"CUP static: rules {data.ChampionRules.Count}, ranks {data.ChampionRanks.Count}, candidates {users.Count}, teams {data.ChampionRules.Values.FirstOrDefault()?.TeamCount}, level {data.ChampionRules.Values.FirstOrDefault()?.CharacterLv}");
+        foreach (var u in users) u.Arena!.PointScaled = u.ID == human ? 1000000000 : u.ManagedNpc != null ? 100000000 : 10000;
+        State().Arena!.Championship = null;
+        var entry = await Post<ResGetChampionArena>(human, "arena/champion/get", new ReqGetChampionArena());
+        Check(!entry.IsBan && entry.Group == 1 && entry.BadgeData.CanTeamSet && entry.Schedule.Schedules.Count == 1, "not seeded");
+        Check(Active().Players.Count == 8 && Active().Players.Count(p => p.Npc) == 7, "incorrect NPC field");
+        var first = Active().Players.First();
+        Check(first.Id == (long)human && first.Lineups[0].Slots.Count == 25 && first.Lineups[0].Slots.All(s => s.Power > 0),
+            "qualification or 25-character roster failed");
+        var group = await Post<ResGetChampionArenaGroupList>(human, "arena/champion/getgrouplist", new ReqGetChampionArenaGroupList());
+        Check(group.GroupUsers.Count == 4 && group.GroupUsers.All(u => u.Characters.Count == 5), "group/profile invalid");
+        var badge = await Post<ResPermanentContentBadgeData>(human, "badge/permanentcontent", new ReqPermanentContentBadgeData());
+        Check(badge.ChampionArenaBadgeData.Equals(entry.BadgeData), "entry and badge clocks disagree");
+        var teams = new ReqSetChampionArenaTeam { Type = 19 };
+        foreach (var team in first.Lineups[0].Slots.GroupBy(s => s.Round))
+            teams.Teams.Add(new NetTeamData { TeamNumber = team.Key, Slots = { team.Select(s => new NetTeamSlot { Slot = s.Slot, Value = s.Csn }) } });
+        var invalid = teams.Clone();
+        invalid.Teams[1].Slots[0].Value = teams.Teams[0].Slots[0].Value;
+        await Status(human,"arena/champion/setteam",invalid,400);
+        await Status(spectator,"arena/champion/setteam",teams,403);
+        var set = await Post<ResSetChampionArenaTeam>(human,"arena/champion/setteam",teams);
+        Check(set.MostLatestTeamSetSaveInfo != null && set.Teams.Count == 5, "save failed");
+        var profile = await Post<ResGetChampionArenaProfile>(human,"arena/champion/getprofile", new ReqGetChampionArenaProfile());
+        Check(profile.Teams.Count == 5 && profile.Teams.All(t => t.Slots.Count == 5), "profile not complete");
+        void Hour(int h) => clock.Now = new DateTimeOffset(Active().StartUtc.AddTicks((Active().EndUtc - Active().StartUtc).Ticks*h/336));
+        Hour(130);
+        var league = await Post<ResGetChampionArenaGroupResultList>(human,"arena/champion/getgroupresultlist",new ReqGetChampionArenaGroupResultList());
+        Check(league.User.Count == 4 && league.User.All(u => u.WinCount+u.LoseCount == 3), "league");
+        var stage = await Post<ResSetChampionArenaTeam>(human,"arena/champion/setteam",teams);
+        Check(stage.MostLatestTeamSetSaveInfo.Stage == NetChampionArenaTeamSetStage.Tournament8, "second edit");
+        Hour(175);
+        var pairs = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
+        Check(pairs.Matches.Count == 4 && pairs.Matches.All(m => m.WinnerUsn == 0), "premature or missing bracket");
+        await Status(human,"arena/champion/setteam",teams,403);
+        var pair = pairs.Matches[0];
+        var pick = new ReqChampionArenaBetting { MatchId = pair.MatchId, BettingUsn = pair.RedUser.User.Usn };
+        foreach (ulong id in new[] { human, spectator })
+        {
+            pick.BettingUsn = id == human ? pair.RedUser.User.Usn : pair.BlueUser.User.Usn;
+            await Post<ResChampionArenaBetting>(id,"arena/champion/betting",pick);
+            await Post<ResChampionArenaBetting>(id,"arena/champion/betting",pick);
+        }
+        var votes = await Post<ResGetChampionArenaBetting>(human,"arena/champion/getbetting",new ReqGetChampionArenaBetting { MatchId = pair.MatchId });
+        Check(votes.BlueUser.BettingCount == 1 && votes.RedUser.BettingCount == 1, "duplicated picks");
+        Hour(245);
+        var bracket = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
+        Check(bracket.Matches.Count == 7 && bracket.Matches.Count(m => m.WinnerUsn > 0) == 6, "bracket progression");
+        var victor = bracket.Matches[0].WinnerUsn == pair.RedUser.User.Usn ? human : spectator;
+        long balance = Player(victor).Currency.GetValueOrDefault(CurrencyType.Gold);
+        var prize = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/obtainbettingreward",new ReqObtainChampionArenaBettingReward(),"c101");
+        var again = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/obtainbettingreward",new ReqObtainChampionArenaBettingReward(),"c101");
+        Check(prize.Equals(again) && prize.Reward.Currency.Single().Value > 0 &&
+            Player(victor).Currency[CurrencyType.Gold] == balance + prize.Reward.Currency.Single().Value, "double award");
+        Hour(270);
+        var finals = await Post<ResChampionArenaFinalList>(human,"arena/champion/finallist",new ReqChampionArenaFinalList());
+        var finalist = (ulong)finals.Matches.Single().RedUser.User.Usn;
+        Check((await Post<ResGetChampionArena>(finalist,"arena/champion/get",new ReqGetChampionArena())).BadgeData.CanTeamSet, "final roster window");
+        Hour(320);
+        var ranking = await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena());
+        Check(ranking.Rankers.Count == 8 && Active().Settled && Active().Matches.Count == 19 &&
+            Active().Matches.All(m => m.Rounds.Count is >=3 and <=5 && m.Rounds.Count(r=>r.Winner==m.Winner)==3), "final standings");
+        var count = State().Arena!.ChampionResults.Count;
+        var oldStart = Active().StartUtc;
+        stateProperty.SetValue(null,JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!);
+        Check(ranking.Equals(await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena())), "restart standings changed");
+        Hour(336);
+        await Post<ResGetChampionArena>(human,"arena/champion/get",new ReqGetChampionArena());
+        Check(Active().StartUtc > oldStart && State().Arena!.ChampionResults.Count == count && !Active().Settled,
+            "season did not roll over or settled twice");
+    });
+}
 Console.WriteLine($"Arena: {passed} PASS, {failed} FAIL");
 return failed == 0 ? 0 : 1;
 

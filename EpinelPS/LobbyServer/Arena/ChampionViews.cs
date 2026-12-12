@@ -2,7 +2,7 @@
 using EpinelPS.Data;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
-using Stage = NetChampionArenaTeamSetStage;
+using CupStage = NetChampionArenaTeamSetStage;
 using PhaseType = ChampionArenaScheduleType;
 
 namespace EpinelPS.LobbyServer.Arena;
@@ -49,8 +49,8 @@ internal sealed partial class ArenaService
                 : Calendar(PhaseType.Season, Cup.EndUtc, Cup.EndUtc.AddDays(14)),
             CurrentOrLastSeasonStartAt = Timestamp.FromDateTime(Cup.StartUtc),
             CanTeamSet = p != null && stage.HasValue && CanEdit(Cup, p, stage.Value),
-            TeamSetStage = phase.Type >= PhaseType.TeamSet2 ? Stage.Tournament2 :
-                phase.Type >= PhaseType.TeamSet8 ? Stage.Tournament8 : Stage.League,
+            TeamSetStage = phase.Type >= PhaseType.TeamSet2 ? CupStage.Tournament2 :
+                phase.Type >= PhaseType.TeamSet8 ? CupStage.Tournament8 : CupStage.League,
             MostLatestTeamSetSaveInfo = SaveInfo(p),
             HasUncheckedBetting = PendingCheer() != null,
             HasBetCurrentRound = size != 0 && Cup.Matches.Any(m => m.Size == size && MyCheer(m) != null),
@@ -68,7 +68,7 @@ internal sealed partial class ArenaService
     private NetChampionArenaGroupUserData GroupPlayer(ChampionSeed player) => new()
     {
         UserWithLastSeasonRankCondition = ChampionUser(player),
-        Characters = { Lineup(player, Stage.League).Slots.GroupBy(s => s.Round).Select(t =>
+        Characters = { Lineup(player, CupStage.League).Slots.GroupBy(s => s.Round).Select(t =>
         {
             var lead = t.MaxBy(s => s.Power)!;
             return new NetRoundRepresentativeCharacter { Round = lead.Round, CharacterTableId = lead.Tid,
