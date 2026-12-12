@@ -9,6 +9,9 @@ public sealed class ArenaWorld
     public int Season { get; set; }
 }
 
+// One receipt per Arena unlock and badge stream. Retain deleted sequences across client retries.
+public sealed record ArenaUnlockReceipt(long Seq, string Location, byte[] GuidBytes, bool Unique, bool Deleted = false);
+
 public sealed class ArenaPlayer
 {
     public DateTime? RookieJoinedUtc { get; set; }
@@ -20,6 +23,8 @@ public sealed class ArenaPlayer
     public int SpecialCount { get; set; }
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public DateTime? OverviewEnteredUtc { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    public List<ArenaUnlockReceipt>? UnlockBadgeReceipts { get; set; }
     // Legacy daily-reminder acknowledgements; no longer read or written. Kept so existing
     // saves round-trip unchanged when the server starts.
     [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]

@@ -1,6 +1,4 @@
-﻿using EpinelPS.Database;
-
-namespace EpinelPS.LobbyServer.Badge;
+﻿namespace EpinelPS.LobbyServer.Badge;
 
 [GameRequest("/badge/delete")]
 public class DeleteBadge : LobbyMessage
@@ -10,15 +8,7 @@ public class DeleteBadge : LobbyMessage
         ReqDeleteBadge req = await ReadData<ReqDeleteBadge>();
         User user = GetUser();
 
-        ResDeleteBadge response = new();
-
-        foreach (long badgeId in req.BadgeSeqList)
-        {
-            user.Badges.RemoveAll(x => x.Seq == badgeId);
-        }
-
-        JsonDb.Save();
-
-        await WriteDataAsync(response);
+        ArenaUnlockBadges.Delete(user, req);
+        await WriteDataAsync(new ResDeleteBadge());
     }
 }

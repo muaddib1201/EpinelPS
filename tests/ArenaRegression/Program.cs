@@ -147,6 +147,7 @@ app.MapPost("/v1/arena/champion/get", c => new EpinelPS.LobbyServer.Arena.GetCha
 app.MapPost("/v1/badge/permanentcontent", c => new EpinelPS.LobbyServer.Badge.PermanentContent().HandleAsync(c));
 app.MapPost("/v1/badge/record/content", c => LobbyHandler.DispatchSingle(c));
 app.MapPost("/v1/badge/sync", c => LobbyHandler.DispatchSingle(c));
+app.MapPost("/v1/badge/delete", c => LobbyHandler.DispatchSingle(c));
 app.MapPost("/v1/arena/legacy/getbaninfo", c => new EpinelPS.LobbyServer.Arena.GetArenaBanInfo().HandleAsync(c));
 await app.StartAsync();
 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/v1/") };
@@ -745,8 +746,34 @@ if (!restarting)
         Check(JToken.DeepEquals(before, JToken.FromObject(State())), "unfinished tied match changed saved state");
     });
 }
+ReqSyncBadge ArenaBadgeRequest()
+{
+    var request = new ReqSyncBadge { LastBadgeSeq = -1, LastUniqueBadgeSeq = -1 };
+    foreach (var location in new[] { "10", "11", "12", "13", "11", "74", "75", "1", "011" })
+    {
+        request.NewClientBadgeList.Add(new NetBadge { Seq = -1, BadgeGuid = ByteString.CopyFrom(Guid.NewGuid().ToByteArray()),
+            BadgeContent = BadgeContents.ContentsOpen, Location = location });
+        request.NewUniqueBadgeList.Add(new NetUniqueBadge { Seq = -1, BadgeGuid = ByteString.CopyFrom(Guid.NewGuid().ToByteArray()),
+            BadgeContent = BadgeContents.ContentsOpen, Location = location });
+    }
+    foreach (var type in new[] { BadgeContents.UserFrame, BadgeContents.JukeboxTheme, BadgeContents.ChampionArenaParticipating })
+    {
+        request.NewClientBadgeList.Add(new NetBadge { Seq = -1, BadgeContent = type, Location = "11" });
+        request.NewUniqueBadgeList.Add(new NetUniqueBadge { Seq = -1, BadgeContent = type, Location = "11" });
+    }
+    return request;
+}
 if (restarting)
 {
+    await Test("Arena unlock acknowledgements survive restart without resurrecting the deleted entrance", async () =>
+    {
+        var player = Player(7018);
+        var next = player.LastBadgeSeq;
+        var expected = ResSyncBadge.Parser.ParseFrom(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "arena-unlocks.bin")));
+        var restored = await Post<ResSyncBadge>(7018, "badge/sync", ArenaBadgeRequest());
+        Check(expected.Equals(restored) && restored.UniqueBadgeList.Count == 4 && next == player.LastBadgeSeq,
+            "restart or retried unlocks reassigned sequences or restored the deleted notification");
+    });
     await Test("recorded arena overview visits survive a server restart", async () =>
     {
         Check(Player(7020).Arena!.OverviewEnteredUtc is { } saved && saved > DateTime.UnixEpoch &&
@@ -827,6 +854,55 @@ else
             "incorrect arena classification, duplicate count or unknown format handling");
         Check(line.Length < 4096 && !line.Contains("theme0") && unique["Focus"]!.Count() == 2,
             "unrelated details leaked into the summary or a late match was lost");
+    });
+    await Test("only the four played Arena unlocks are acknowledged, independent of other badge types and users", async () =>
+    {
+        var player = Player(7018);
+        var request = ArenaBadgeRequest();
+        foreach (int id in new[] { 1, 10, 11, 12, 13, 74, 75 }) player.ContentsOpenUnlocked[id] = new(true, true);
+        var unrelated = player.AddBadge(BadgeContents.NikkeNew, "11").ToNet();
+        var original = player.Badges.Select(b => b.ToNet()).ToArray();
+        long next = player.LastBadgeSeq;
+        Directory.CreateDirectory(save + ".tmp");
+        try { await Status(7018, "badge/sync", request, 500); }
+        finally { Directory.Delete(save + ".tmp"); }
+        Check(player.LastBadgeSeq == next && player.Arena!.UnlockBadgeReceipts == null, "failed save retained receipts");
+        var parallel = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Post<ResSyncBadge>(7018, "badge/sync", request)));
+        var reply = parallel[0];
+        Check(parallel.All(r => r.Equals(reply)) && player.LastBadgeSeq == next + 8, "retry allocated more than eight sequences");
+        Check(reply.BadgeList.Take(original.Length).SequenceEqual(original) && player.Badges.Select(b => b.ToNet()).SequenceEqual(original),
+            "ordinary server badges changed");
+        var regular = reply.BadgeList.Skip(original.Length).ToArray();
+        Check(regular.Length == 4 && reply.UniqueBadgeList.Count == 4 &&
+            regular.Select(b => b.Seq).Concat(reply.UniqueBadgeList.Select(b => b.Seq)).Order().SequenceEqual(Enumerable.Range(0, 8).Select(i => next + i)),
+            "wrong number of receipts or overlapping sequences");
+        for (int i = 0; i < 4; i++)
+        {
+            var normal = request.NewClientBadgeList[i].Clone();
+            normal.Seq = regular[i].Seq;
+            var unique = request.NewUniqueBadgeList[i].Clone();
+            unique.Seq = reply.UniqueBadgeList[i].Seq;
+            Check(regular[i].Equals(normal) && reply.UniqueBadgeList[i].Equals(unique), "ack changed the location, type or GUID");
+        }
+        var delta = await Post<ResSyncBadge>(7018, "badge/sync", new ReqSyncBadge
+            { LastBadgeSeq = regular.Last().Seq, LastUniqueBadgeSeq = reply.UniqueBadgeList[1].Seq });
+        Check(delta.BadgeList.SequenceEqual(original) && delta.UniqueBadgeList.SequenceEqual(reply.UniqueBadgeList.Skip(2)),
+            "independent cursors affected other badges");
+        Player(7016).ContentsOpenUnlocked[11] = new(true, false);
+        var unopened = await Post<ResSyncBadge>(7016, "badge/sync", new ReqSyncBadge { NewClientBadgeList = { request.NewClientBadgeList[1] } });
+        Check(!unopened.BadgeList.Any(b => b.BadgeContent == BadgeContents.ContentsOpen) && !unopened.UniqueBadgeList.Any(),
+            "unplayed unlock or other account was acknowledged");
+        var deletion = new ReqDeleteBadge { BadgeSeqList = { regular[1].Seq, reply.UniqueBadgeList[0].Seq, -1 } };
+        Directory.CreateDirectory(save + ".tmp");
+        try { await Status(7018, "badge/delete", deletion, 500); }
+        finally { Directory.Delete(save + ".tmp"); }
+        Check(reply.Equals(await Post<ResSyncBadge>(7018, "badge/sync", request)), "failed delete changed badges");
+        await Post<ResDeleteBadge>(7018, "badge/delete", deletion);
+        await Post<ResDeleteBadge>(7018, "badge/delete", deletion);
+        var after = await Post<ResSyncBadge>(7018, "badge/sync", request);
+        reply.BadgeList.Remove(regular[1]);
+        Check(after.Equals(reply) && after.BadgeList.Contains(unrelated), "delete affected another badge or failed to persist");
+        File.WriteAllBytes(Path.Combine(AppContext.BaseDirectory, "arena-unlocks.bin"), after.ToByteArray());
     });
     await Test("Arena badge reports the recorded overview visit without synthesising daily reminders", async () =>
     {

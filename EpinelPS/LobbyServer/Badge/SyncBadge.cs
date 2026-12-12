@@ -12,12 +12,7 @@ public class SyncBadge : LobbyMessage
         ReqSyncBadge req = await ReadData<ReqSyncBadge>();
         User user = GetUser();
 
-        ResSyncBadge response = new();
-
-        foreach (BadgeModel item in user.Badges)
-        {
-            response.BadgeList.Add(item.ToNet());
-        }
+        ResSyncBadge response = ArenaUnlockBadges.Sync(user, req);
 
         var trace = new
         {
@@ -27,6 +22,9 @@ public class SyncBadge : LobbyMessage
             ClientCount = req.NewClientBadgeList.Count, UniqueCount = req.NewUniqueBadgeList.Count,
             NewClientBadgeList = BadgeSyncTrace.Summarize(req.NewClientBadgeList.Select(b => (b.Seq, b.BadgeContent, b.Location))),
             NewUniqueBadgeList = BadgeSyncTrace.Summarize(req.NewUniqueBadgeList.Select(b => (b.Seq, b.BadgeContent, b.Location))),
+            ArenaReplies = response.BadgeList.Where(b => ArenaUnlockBadges.Matches(b.BadgeContent, b.Location))
+                .Select(b => new { b.Location, b.Seq }),
+            ArenaUniqueReplies = response.UniqueBadgeList.Select(b => new { b.Location, b.Seq }),
             ReturnedCount = response.BadgeList.Count, ReturnedUniqueCount = response.UniqueBadgeList.Count
         };
         Logging.WriteLine("[ArenaBadgeSync] " + JsonSerializer.Serialize(trace), LogType.Debug);
