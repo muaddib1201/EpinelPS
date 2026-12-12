@@ -243,6 +243,120 @@ await Run("new watches satisfy their own diary claims without replaying episode 
         Current().EventMissionInfo[20002].MissionIdList.Contains(m.Id)), "newly watched episodes did not qualify");
 });
 
+int[] rooms = [10401, 10402, 10403, 10501];
+int[] roomMissions = [200020402, 200020802, 200021002, 200021403];
+await Run("only settled normal rooms count, and each real diary condition is delivered once", async () =>
+{
+    var user = Current();
+    var sim = user.ResetableData.SimRoomData;
+    user.AddTrigger(Trigger.SimulationRoomClearCount1Only, 11);
+    sim.CurrentDifficulty = 5;
+    sim.CurrentChapter = 3;
+    sim.ReceivedRewardChapters.AddRange([new() { Difficulty=99999,Chapter=1 }, new() { Difficulty=5,Chapter=9 }]);
+    await Claim(roomMissions);
+    var empty = await Sync();
+    Check(rooms.All(id => Total(empty,137,id)==0) && !user.EventMissionInfo[20002].MissionIdList.Intersect(roomMissions).Any(),
+        "generic counts, selected chapter or sentinel unlocked a diary room");
+
+    sim.ReceivedRewardChapters.Add(new() { Difficulty=4,Chapter=2 });
+    user.AddTrigger(Trigger.SimulationRoomClearCount1Only, 1, 10401);
+    var partial = await Sync();
+    Check(rooms.Select(id => Total(partial,137,id)).SequenceEqual(new long[]{1,1,0,0}), "4-B threshold or pre-existing credit was wrong");
+    await Claim(roomMissions);
+    Check(user.EventMissionInfo[20002].MissionIdList.Intersect(roomMissions).SequenceEqual(roomMissions.Take(2)), "4-B paid a higher reward");
+    sim.ReceivedRewardChapters.Add(new() { Difficulty=5,Chapter=1 });
+    await Claim(roomMissions);
+    var all = await Sync();
+    Check(rooms.All(id => Total(all,137,id)==1) && Total(all,137,0)==11 &&
+        roomMissions.All(id => user.EventMissionInfo[20002].MissionIdList.Count(x=>x==id)==1), "5-A did not cover 4-C exactly once");
+});
+foreach (bool weekly in new[]{false,true})
+await Run($"5-C settlement survives {(weekly ? "weekly" : "daily")} reset before first sync without claiming", async () =>
+{
+    await Send<ResSkipAllSimRoomSimpleMode>(player,"/simroom/simplemode/skipall",new ReqSkipAllSimRoomSimpleMode());
+    Current().LastReset = DateTime.UtcNow.AddDays(-2);
+    if (weekly) Current().LastWeeklyReset = DateTime.UtcNow.AddDays(-10);
+    Current().ResetDataIfNeeded();
+    jsonDb.GetMethod("Save")!.Invoke(null,null);
+    jsonDb.GetMethod("Reload")!.Invoke(null,null);
+    var user = Current();
+    Check(user.ResetableData.SimRoomData.ReceivedRewardChapters.Count == 0 && user.BestSimulationRoomChapterId == 10503, "receipt lost across reset");
+    user.CompletedTacticAcademyLessons.Add(9004);
+    string before=JsonConvert.SerializeObject(user);
+    await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(()=>Sync())));
+    var all=await Sync();
+    Check(rooms.All(id=>Total(all,137,id)==1) && Total(all,138,0)==1 && Total(all,137,0)==1 && Total(all,97,0)==1, "duplicate or missing milestone");
+    Check(JsonConvert.SerializeObject(user)==before && (await Sync(all.Triggers.Max(t=>t.Seq))).Triggers.Count==0, "sync changed save, claimed or replayed progress");
+    var otherSync=await Send<ResSyncTrigger>(other,"/trigger/sync",new ReqSyncTrigger());
+    Check(otherSync.Triggers.All(t=>t.Trigger is not (137 or 138 or 132)), "diary crossed accounts");
+});
+Task<ResTacticAcademyClearLesson> Learn() => Send<ResTacticAcademyClearLesson>(player,"/outpost/tactic/clearlesson",
+    new ReqTacticAcademyClearLesson { LessonTid=9004 });
+await Run("academy 9-4 requires that exact paid lesson and is safe to retry", async () =>
+{
+    var user=Current();
+    user.CompletedTacticAcademyLessons.AddRange([9003,10001]);
+    var currency=(CurrencyType)data.GetTacticAcademyLesson(9004).CurrencyId;
+    user.Currency[currency]=0;
+    await Learn();
+    await Claim(200020103);
+    Check(!user.EventMissionInfo[20002].MissionIdList.Contains(200020103) && Total(await Sync(),138,0)==0, "unpaid lesson counted");
+    user.Currency[currency]=1_000_000_000;
+    await Learn();
+    long after=user.Currency[currency];
+    await Learn();
+    Check(user.Currency[currency]==after && user.CompletedTacticAcademyLessons.Count(i=>i==9004)==1, "duplicate payment");
+    await Claim(200020103);
+    Check(Total(await Sync(),138,0)==1 && user.EventMissionInfo[20002].MissionIdList.Contains(200020103), "paid lesson missing");
+});
+DbItemData Gear(long isn, long csn=1, int corp=3, int level=5, int tid=3110901)
+{
+    var item = new DbItemData { Isn=isn, ItemType=tid, Count=1, Level=level, Corp=corp, Csn=csn };
+    Current().Items.Add(item);
+    return item;
+}
+Task<ResEquipmentAwakening> Awaken(long isn) => Send<ResEquipmentAwakening>(player,"/inventory/equipment/awakening",new ReqEquipmentAwakening { Isn=isn });
+await Run("only a successful matching T9 conversion worn by Alice earns the overload diary entry", async () =>
+{
+    var user=Current();
+    user.Characters.Add(new CharacterModel { Csn=2,Tid=data.CharacterTable.Values.First(c=>c.NameCode!=5004).Id });
+    Gear(601,csn:0); Gear(602,csn:2); Gear(603,corp:0); Gear(604,corp:2); Gear(605,level:4);
+    Gear(606,tid:3120901); Gear(607,tid:3111001);
+    for (long id=601;id<=607;id++) await Awaken(id);
+    await Claim(200021406);
+    Check(Total(await Sync(),132,0)==0 && !user.EventMissionInfo[20002].MissionIdList.Contains(200021406), "wrong item, level, manufacturer or wearer counted");
+    var item=Gear(608);
+    user.Items.RemoveAll(x=>x.ItemType==7080001);
+    await Awaken(608);
+    Check(item.ItemType==3110901 && Total(await Sync(),132,0)==0, "missing module counted");
+    var module=new DbItemData { Isn=609,ItemType=7080001,Count=2 };
+    user.Items.Add(module);
+    var result=await Awaken(608);
+    await Awaken(608);
+    Check(result.Awakening?.Option.Option1Id>0 && item.ItemType==3111001 && item.Corp==0 && module.Count==1, "awakening result or retry cost incorrect");
+    item.Csn=0;
+    jsonDb.GetMethod("Save")!.Invoke(null,null);
+    jsonDb.GetMethod("Reload")!.Invoke(null,null);
+    Check(Total(await Sync(),132,0)==1 && !Current().EventMissionInfo[20002].MissionIdList.Contains(200021406), "overload was lost or auto-claimed");
+    await Claim(200021406,200021406);
+    Check(Current().EventMissionInfo[20002].MissionIdList.Count(i=>i==200021406)==1 && Total(await Sync(),132,0)==1, "overload claim failed or repeated");
+});
+foreach(bool academy in new[]{true,false})
+await Run($"failed {(academy ? "lesson" : "overload")} save cannot leak progress or costs", async () =>
+{
+    Gear(700);
+    Current().Items.Insert(0,new DbItemData { Isn=701,ItemType=7080001,Count=1 });
+    await Sync();
+    string before=JsonConvert.SerializeObject(Current());
+    Directory.CreateDirectory(save+".tmp");
+    bool failedSave=false;
+    try { if (academy) await Learn(); else await Awaken(700); }
+    catch(Exception e) when(e is IOException or UnauthorizedAccessException) { failedSave=true; }
+    finally { Directory.Delete(save+".tmp"); }
+    var sync=await Sync();
+    Check(failedSave && JsonConvert.SerializeObject(Current())==before && Total(sync,132,0)==0 && Total(sync,138,0)==0, "failed save left progress or costs");
+});
+
 Console.WriteLine($"RESULT {passed} passed, {failed} failed");
 return failed==0?0:1;
 

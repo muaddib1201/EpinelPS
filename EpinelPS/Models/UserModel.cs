@@ -181,6 +181,8 @@ public class User
     public List<int> Memorial { get; set; } = [];
     public List<int> JukeboxBgm { get; set; } = [];
     public List<int> ClaimedJukeboxRewardTriggers { get; set; } = [];
+    public bool AliceOverloadedEquipment { get; set; }
+    public int BestSimulationRoomChapterId { get; set; }
     public int AliceBestSrCollectionLevel { get; set; } = -1;
     public List<NetUserFavoriteItemData> FavoriteItems { get; set; } = [];
 
@@ -707,6 +709,19 @@ public class User
     internal static int? GetDailyCounselLimit(InfraCoreGradeRecord? grade) =>
         grade?.FunctionList?.ElementAtOrDefault(2) is { } bonus ? 3 + bonus.Function : null;
 
+    // The selected room survives a reset even if the player quit without clearing.
+    // Only a settled chapter (including a simple-mode skip) proves a clear.
+    internal SimulationRoomChapterRecord? BestRewardedSimulationChapter()
+    {
+        var receipts = ResetableData.SimRoomData.ReceivedRewardChapters;
+        if (BestSimulationRoomChapterId == 0 && receipts.Count == 0) return null;
+        return GameData.Instance.SimulationRoomChapterTable.Values
+            .Where(c => c.DifficultyId is >= 1 and <= 5 &&
+                (c.Id == BestSimulationRoomChapterId ||
+                 receipts.Any(r => r.Difficulty == c.DifficultyId && r.Chapter == c.Chapter)))
+            .MaxBy(c => (c.DifficultyId, c.Chapter));
+    }
+
     private void ResetDataIfNeededLocked()
     {
         bool needsSave = false;
@@ -723,8 +738,12 @@ public class User
         var infracore = GameData.Instance.GetInfracoreGrade(InfraCoreLvl);
 
 
+        bool weekly = ShouldResetWeekly(), daily = ShouldResetUser();
+        if ((weekly || daily) && BestRewardedSimulationChapter() is { } best)
+            BestSimulationRoomChapterId = best.Id;
+
         // Check weekly reset
-        if (ShouldResetWeekly())
+        if (weekly)
         {
             Logging.WriteLine("Resetting weekly user data...", LogType.Warning);
 
@@ -751,7 +770,7 @@ public class User
         }
 
         // Check daily reset
-        if (ShouldResetUser())
+        if (daily)
         {
             Logging.WriteLine("Resetting daily user data...", LogType.Warning);
 

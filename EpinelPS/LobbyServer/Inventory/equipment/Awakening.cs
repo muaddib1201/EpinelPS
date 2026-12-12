@@ -1,5 +1,5 @@
 using EpinelPS.Data;
-using EpinelPS.Database;
+using EpinelPS.LobbyServer.Mission;
 using EpinelPS.Utils;
 
 
@@ -13,63 +13,42 @@ public class AwakeningEquipment : LobbyMessage
         ReqEquipmentAwakening req = await ReadData<ReqEquipmentAwakening>();
         User user = GetUser();
 
+        var response = MissionProgressDelivery.Apply(user, () => Awaken(user, req));
+        await WriteDataAsync(response);
+    }
+
+    private ResEquipmentAwakening Awaken(User user, ReqEquipmentAwakening req)
+    {
         ResEquipmentAwakening response = new();
+        var equipmentToAwaken = user.Items.FirstOrDefault(x => x.Isn == req.Isn);
+        if (equipmentToAwaken == null || user.EquipmentAwakenings.Any(a => a.Isn == req.Isn))
+            return response;
 
-        DbItemData? equipmentToAwaken = user.Items.FirstOrDefault(x => x.Isn == req.Isn);
-        if (equipmentToAwaken == null)
-        {
-            await WriteDataAsync(response);
-            return;
-        }
-
-        int materialCost = 1;
-        int materialId = 7080001; // Equipment option material
-
-        DbItemData? material = user.Items.FirstOrDefault(x => x.ItemType == materialId);
-        if (material == null || material.Count < materialCost)
-        {
-            await WriteDataAsync(response);
-            return;
-        }
-
-        if (!EquipmentUtils.DeductMaterials(material, materialCost, user, response.Items))
-        {
-            await WriteDataAsync(response);
-            return;
-        }
-
+        const int materialId = 7080001;
+        var material = user.Items.FirstOrDefault(x => x.ItemType == materialId && x.Count > 0);
         int awakenedEquipmentTypeId = GetAwakenedEquipmentTypeId(equipmentToAwaken.ItemType);
+        if (material == null || awakenedEquipmentTypeId == equipmentToAwaken.ItemType ||
+            !GameData.Instance.ItemEquipTable.TryGetValue(awakenedEquipmentTypeId, out var equipRecord) ||
+            equipRecord.ItemRare != EquipmentRarityType.T10)
+            return response;
 
+        NetEquipmentAwakeningOption awakeningOption = new();
+        try
+        {
+            GenerateAwakeningOptions(awakeningOption, equipRecord, new Random());
+        }
+        catch (InvalidOperationException ex)
+        {
+            Logging.WriteLine($"Failed to generate awakening options: {ex.Message}", LogType.Error);
+            return response;
+        }
+
+        if (!EquipmentUtils.DeductMaterials(material, 1, user, response.Items)) return response;
+        user.AliceOverloadedEquipment |= AliceDiaryProgress.IsAliceOverload(user, equipmentToAwaken);
         equipmentToAwaken.ItemType = awakenedEquipmentTypeId;
         equipmentToAwaken.Level = 0;
         equipmentToAwaken.Exp = 0;
         equipmentToAwaken.Corp = 0;
-
-        Random rng = new();
-
-        NetEquipmentAwakeningOption awakeningOption = new()
-        {
-            Option1Lock = false,
-            IsOption1DisposableLock = false,
-            Option2Lock = false,
-            IsOption2DisposableLock = false,
-            Option3Lock = false,
-            IsOption3DisposableLock = false
-        };
-
-        if (GameData.Instance.ItemEquipTable.TryGetValue(awakenedEquipmentTypeId, out ItemEquipRecord? equipRecord))
-        {
-            try
-            {
-                GenerateAwakeningOptions(awakeningOption, equipRecord, rng);
-            }
-            catch (InvalidOperationException ex)
-            {
-                Logging.WriteLine($"Failed to generate awakening options: {ex.Message}", LogType.Error);
-                await WriteDataAsync(response);
-                return;
-            }
-        }
 
         user.EquipmentAwakenings.Add(new EquipmentAwakeningData()
         {
@@ -86,8 +65,7 @@ public class AwakeningEquipment : LobbyMessage
 
         response.Items.Add(NetUtils.ToNet(equipmentToAwaken));
 
-        JsonDb.Save();
-        await WriteDataAsync(response);
+        return response;
     }
 
     private int GetAwakenedEquipmentTypeId(int originalTypeId)
