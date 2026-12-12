@@ -25,7 +25,8 @@ internal sealed partial class ArenaService
                 if (c.ExhibitionPlayers != null && utc < c.EndUtc && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
                     return service.ChampionEntry();
             }
-            else if (JsonDb.Instance.Users.Count(p => p.Arena?.SpecialJoinedUtc != null && Points(p) > 0) < 8)
+            else if (JsonDb.Instance.Users.Count(p => p.Arena?.SpecialJoinedUtc != null && Points(p) > 0) < 8 ||
+                JsonDb.Instance.Users.Count(p => !p.IsBanned && p.ManagedNpc is { Enabled: true }) < 56)
                 return ChampionArenaAvailability.Entry();
             return service.Execute(service.ChampionEntry);
         }
