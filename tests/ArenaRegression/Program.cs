@@ -784,14 +784,49 @@ else
         finally { Console.SetOut(output); }
         const string prefix = "[ArenaBadgeSync] ";
         var rows = capture.ToString().Split('\n').Where(line => line.StartsWith(prefix)).Select(line => JObject.Parse(line[prefix.Length..])).ToArray();
-        Check(rows.Length == 2 && !rows[0]["NewClientBadgeList"]!.Any() && !rows[0]["NewUniqueBadgeList"]!.Any(), "missing empty sync");
+        Check(rows.Length == 2 && !rows[0]["NewClientBadgeList"]!["Types"]!.Any() && !rows[0]["NewUniqueBadgeList"]!["Types"]!.Any(), "missing empty sync");
         var row = rows[1];
         Check((long)row["LastBadgeSeq"]! == 17 && (long)row["LastUniqueBadgeSeq"]! == 19 &&
             (DateTime)row["ArenaEnteredUtc"]! == player.Arena!.OverviewEnteredUtc &&
-            (string?)row.SelectToken("NewClientBadgeList[0].Location") == "11\nnext" &&
-            (int)row.SelectToken("NewUniqueBadgeList[0].Type")! == (int)BadgeContents.ChampionArenaParticipating &&
+            (string?)row.SelectToken("NewClientBadgeList.Focus[0].Location") == "11\nnext" &&
+            (int)row.SelectToken("NewUniqueBadgeList.Focus[0].Type")! == (int)BadgeContents.ChampionArenaParticipating &&
             !row.ToString().Contains("BadgeGuid"), "sync trace lost the visit, sequence or list details");
         Check(player.LastBadgeSeq == before && player.Badges.Count == expected.BadgeList.Count, "sync saved client badges");
+    });
+    await Test("badge sync counts 39379 records including late Arena unlocks and unknown types", async () =>
+    {
+        var request = new ReqSyncBadge { LastBadgeSeq = -1, LastUniqueBadgeSeq = -1 };
+        for (int i = 0; i < 38273; i++)
+            request.NewClientBadgeList.Add(new NetBadge { BadgeContent = BadgeContents.JukeboxTheme, Location = "theme" + i });
+        foreach (var location in new[] { "11", "11", "{\"Id\":1,\"ContentsOpenTableId\":12}", "{invalid" })
+            request.NewClientBadgeList.Add(new NetBadge { BadgeContent = BadgeContents.ContentsOpen, Location = location });
+        request.NewClientBadgeList.Add(new NetBadge { BadgeContent = (BadgeContents)99999, Location = "ark_ARENA" });
+        for (int i = 0; i < 1099; i++)
+            request.NewUniqueBadgeList.Add(new NetUniqueBadge { BadgeContent = BadgeContents.UserFrame, Location = "11" });
+        request.NewUniqueBadgeList.Add(new NetUniqueBadge { BadgeContent = BadgeContents.ContentsOpen, Location = "ChampionArena" });
+        request.NewUniqueBadgeList.Add(new NetUniqueBadge { BadgeContent = BadgeContents.ChampionArenaParticipating });
+        var output = Console.Out;
+        using var capture = new StringWriter();
+        try
+        {
+            Console.SetOut(capture);
+            await Post<ResSyncBadge>(7020, "badge/sync", request);
+        }
+        finally { Console.SetOut(output); }
+        const string prefix = "[ArenaBadgeSync] ";
+        var line = capture.ToString().Split('\n').Single(l => l.StartsWith(prefix));
+        var trace = JObject.Parse(line[prefix.Length..]);
+        var regular = trace["NewClientBadgeList"]!;
+        var unique = trace["NewUniqueBadgeList"]!;
+        Check((int)trace["Version"]! == 2 && regular["Types"]!.Sum(t => (int)t["Count"]!) == 38278 &&
+            unique["Types"]!.Sum(t => (int)t["Count"]!) == 1101 && regular["Types"]!.Any(t => (int)t["Type"]! == 99999),
+            "truncated type histogram");
+        Check((int)regular["ArenaMatches"]! == 4 && (int)unique["ArenaMatches"]! == 2 &&
+            (int)regular["UnparsedUnlocks"]! == 1 && (int)regular.SelectToken("Unlocks[0].Count")! == 2 &&
+            (int)regular.SelectToken("Unlocks[1].Id")! == 12 && (int)unique.SelectToken("Unlocks[0].Id")! == 13,
+            "incorrect arena classification, duplicate count or unknown format handling");
+        Check(line.Length < 4096 && !line.Contains("theme0") && unique["Focus"]!.Count() == 2,
+            "unrelated details leaked into the summary or a late match was lost");
     });
     await Test("Arena badge reports the recorded overview visit without synthesising daily reminders", async () =>
     {
