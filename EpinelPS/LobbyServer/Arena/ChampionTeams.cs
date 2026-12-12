@@ -131,7 +131,7 @@ internal sealed partial class ArenaService
 
     internal ResGetChampionArenaProfile ChampionProfile(ReqGetChampionArenaProfile req)
     {
-        if (!Enum.IsDefined(req.Stage)) throw new BadHttpRequestException("Unknown roster stage.",400);
+        if (!System.Enum.IsDefined(req.Stage)) throw new BadHttpRequestException("Unknown roster stage.",400);
         var player = Seed(Cup, req.Usn == 0 ? Viewer : req.Usn);
         var result = new ResGetChampionArenaProfile { UserWithLastSeasonRankCondition = ChampionUser(player) };
         foreach (var team in Lineup(player, req.Stage).Slots.GroupBy(c => c.Round))
