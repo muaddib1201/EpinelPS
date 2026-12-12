@@ -1,5 +1,5 @@
 using EpinelPS.Data;
-using EpinelPS.Database;
+using EpinelPS.LobbyServer.Mission;
 
 namespace EpinelPS.LobbyServer.Outpost;
 
@@ -11,11 +11,18 @@ public class ClearTacticAcademyLesson : LobbyMessage
         ReqTacticAcademyClearLesson req = await ReadData<ReqTacticAcademyClearLesson>();
         User user = GetUser();
 
+        var response = MissionProgressDelivery.Apply(user, () => ClearLesson(user, req));
+        await WriteDataAsync(response);
+    }
+
+    private static ResTacticAcademyClearLesson ClearLesson(User user, ReqTacticAcademyClearLesson req)
+    {
         ResTacticAcademyClearLesson response = new()
         {
             ClearLessonTid = req.LessonTid
         };
 
+        if (user.CompletedTacticAcademyLessons.Contains(req.LessonTid)) return response;
         TacticAcademyFunctionRecord x = GameData.Instance.GetTacticAcademyLesson(req.LessonTid);
 
         if (user.CanSubtractCurrency((CurrencyType)x.CurrencyId, x.CurrencyValue))
@@ -30,13 +37,12 @@ public class ClearTacticAcademyLesson : LobbyMessage
             {
                 response.Currencies.Add(new NetUserCurrencyData() { Type = (int)currency.Key, Value = currency.Value });
             }
-            JsonDb.Save();
         }
         else
         {
             Console.WriteLine($"User {user.ID} tried to clear lesson {req.LessonTid} without enough currency");
         }
-        await WriteDataAsync(response);
+        return response;
     }
 
     private static void ProcessLessonReward(User user, TacticAcademyFunctionRecord r)

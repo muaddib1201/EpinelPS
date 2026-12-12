@@ -28,6 +28,19 @@ internal static class AliceDiaryProgress
 
     private const int AliceNameCode = 5004;
 
+    // Awakening clears the manufacturer and level. Inspect the original equipped
+    // item before conversion, never a movable T10 item found later in inventory.
+    internal static bool IsAliceOverload(User user, DbItemData item)
+    {
+        if (item.Csn <= 0 || item.Count != 1 || item.Level != 5) return false;
+        var data = GameData.Instance;
+        var wearer = user.Characters.FirstOrDefault(c => (long)c.Csn == item.Csn);
+        return wearer != null && data.CharacterTable.GetValueOrDefault(wearer.Tid) is { NameCode: AliceNameCode } alice &&
+            item.Corp == (int)alice.Corporation &&
+            data.ItemEquipTable.GetValueOrDefault(item.ItemType) is { ItemRare: EquipmentRarityType.T9 } equip &&
+            equip.Class == alice.Class;
+    }
+
     internal static int CollectionLevel(User user)
     {
         var alice = user.Characters.Where(c => GameData.Instance.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode == AliceNameCode)
@@ -50,7 +63,6 @@ internal static class AliceDiaryProgress
             var intercept = Intercept.InterceptionService.DiaryStages(user.Interception);
             int collection = CollectionLevel(user);
 
-
             // These diary missions stack over the account's entire history. A
             // current level is evidence for that level, not another full grant
             // on every login. Keep old rows and append only the missing amount.
@@ -62,9 +74,23 @@ internal static class AliceDiaryProgress
                     Level: characters.Length == 0 ? 0 : user.BondInfo.FirstOrDefault(b => b.NameCode == AliceNameCode)?.Lv ?? 0),
                 (Type: Trigger.InterceptNormalClearWithCondition, Condition: 0, Level: intercept.Normal),
                 (Type: Trigger.InterceptSpecialClearWithCondition, Condition: 0, Level: intercept.Special),
+                (Trigger.TacticAcademyFinish94, 0, user.CompletedTacticAcademyLessons.Contains(9004) ? 1 : 0),
+                (Trigger.AliceEquipItemOverload, 0, user.AliceOverloadedEquipment ? 1 : 0),
                 (Type: Trigger.AliceEquipCollectionItemSR, Condition: 0, Level: collection >= 0 ? 1 : 0),
                 (Type: Trigger.AliceEquipCollectionItemLevel, Condition: 0, Level: Math.Max(0, collection))
             };
+            if (user.BestRewardedSimulationChapter() is { } best)
+            {
+                // A higher difficulty covers all earlier chapters, including 4-C before 5-A.
+                foreach (var mission in GameData.Instance.DailyEventTable.Values.Where(m =>
+                    m.EventId == EventId && m.Trigger == Trigger.SimulationRoomClearCount1Only).DistinctBy(m => m.ConditionId))
+                {
+                    if (GameData.Instance.SimulationRoomChapterTable.GetValueOrDefault(mission.ConditionId) is { } target &&
+                        (best.DifficultyId > target.DifficultyId ||
+                         best.DifficultyId == target.DifficultyId && best.Chapter >= target.Chapter))
+                        levels.Add((mission.Trigger, mission.ConditionId, 1));
+                }
+            }
             foreach (var mission in GameData.Instance.DailyEventTable.Values.Where(m =>
                 m.EventId == EventId && m.Trigger == Trigger.AliceAccessAttractiveScenario).DistinctBy(m => m.ConditionId))
             {
