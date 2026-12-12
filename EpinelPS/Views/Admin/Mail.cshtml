@@ -87,7 +87,7 @@
                                             <thead>
                                                 <tr>
                                                     <th data-i18n="mail.itemType">物品类型</th>
-                                                    <th data-i18n="mail.itemId">物品ID</th>
+                                                    <th data-i18n="mail.itemId">物品名称或 ID</th>
                                                     <th data-i18n="mail.quantity">数量</th>
                                                     <th data-i18n="mail.action">操作</th>
                                                 </tr>
@@ -115,6 +115,8 @@
         </div>
     </div>
 </div>
+
+<div id="mailItemOptions" role="listbox" hidden></div>
 
 <!-- 自定义弹窗 -->
 <div id="adminuiAlert" class="adminui-modal" style="display: none;">
@@ -407,8 +409,36 @@
         letter-spacing: 2px;
         color: var(--adminui-light);
     }
+    #attachmentTable th:nth-child(2) { width: 42%; }
+    #attachmentTable .item-id-input { min-width: 12rem; }
+    #mailItemOptions {
+        position: fixed;
+        z-index: 1040;
+        padding: 0.35rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        background: var(--adminui-dark);
+        color: var(--adminui-light);
+        border: 1px solid var(--adminui-gray);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow-lg);
+        font-size: 0.875rem;
+    }
+    #mailItemOptions [role="option"] {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.5rem;
+        cursor: pointer;
+        border-radius: var(--radius-sm);
+    }
+    #mailItemOptions [role="option"]:hover,
+    #mailItemOptions [aria-selected="true"] { background: rgba(56, 178, 121, 0.25); }
+    #mailItemOptions span { opacity: 0.8; font-variant-numeric: tabular-nums; }
 </style>
 
+<script src="/admin/assets/js/mail-items.js" asp-append-version="true"></script>
 <script>
     // ============================================================
     // 1. 奖励类型选项数据
@@ -476,101 +506,30 @@
     }
 
     // ============================================================
-    // 3. 生成行 HTML (with autocomplete datalist)
-    // ============================================================
-    var rowCounter = 0;
-    function generateRowHtml(typeValue) {
-        typeValue = typeValue || 0;
-        var idx = rowCounter++;
-        return `
-            <td>${generateRewardTypeSelect(typeValue)}</td>
-            <td>
-                <input type="text" class="form-control form-control-sm item-id-input" placeholder="${i18n.t('mail.searchOrEnterId')}" list="itemList_${idx}" data-row="${idx}" />
-                <datalist id="itemList_${idx}"></datalist>
-            </td>
-            <td><input type="text" class="form-control form-control-sm" placeholder="${i18n.t('mail.quantity')}" /></td>
-            <td><button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-times"></i></button></td>
-        `;
-    }
-
-    // ============================================================
-    // 4. 表格操作
+    // 3. 附件行
     // ============================================================
     function initTable() {
-        rowCounter = 0;
-        const tbody = document.getElementById('attachmentBody');
-        tbody.innerHTML = '';
-        for (let i = 0; i < 5; i++) {
-            const row = document.createElement('tr');
-            row.innerHTML = generateRowHtml();
-            tbody.appendChild(row);
-        }
-        bindTypeChange();
+        document.getElementById('attachmentBody').replaceChildren();
+        for (let i = 0; i < 5; i++) addRow();
     }
 
     function addRow() {
-        const tbody = document.getElementById('attachmentBody');
-        const row = document.createElement('tr');
-        row.innerHTML = generateRowHtml();
-        tbody.appendChild(row);
-        bindTypeChangeForRow(row);
+        const row = document.getElementById('attachmentBody').insertRow();
+        row.innerHTML = `
+            <td>${generateRewardTypeSelect(0)}</td>
+            <td>
+                <input type="text" class="form-control form-control-sm item-id-input"
+                       role="combobox" aria-controls="mailItemOptions" aria-expanded="false"
+                       aria-autocomplete="list" autocomplete="off" data-i18n-placeholder="mail.searchOrEnterId"
+                       placeholder="${i18n.t('mail.searchOrEnterId')}" />
+            </td>
+            <td><input type="text" inputmode="numeric" class="form-control form-control-sm item-count"
+                       data-i18n-placeholder="mail.quantity" placeholder="${i18n.t('mail.quantity')}" /></td>
+            <td><button type="button" class="btn btn-danger btn-sm" onclick="removeRow(this)"><i class="fas fa-times"></i></button></td>
+        `;
+        mailItems.bind(row);
     }
 
-    // ---- Autocomplete: when reward type changes, load matching items ----
-    function bindTypeChange() {
-        document.querySelectorAll('.reward-type-select').forEach(function (sel) {
-            sel.removeEventListener('change', onTypeChange);
-            sel.addEventListener('change', onTypeChange);
-        });
-    }
-
-    function bindTypeChangeForRow(row) {
-        var sel = row.querySelector('.reward-type-select');
-        if (sel) {
-            sel.removeEventListener('change', onTypeChange);
-            sel.addEventListener('change', onTypeChange);
-        }
-    }
-
-    function onTypeChange() {
-        var row = this.closest('tr');
-        var idInput = row.querySelector('.item-id-input');
-        var type = parseInt(this.value);
-        if (!type || type === 0) {
-            idInput.placeholder = i18n.t('mail.noIdNeeded');
-            idInput.value = '';
-            return;
-        }
-        idInput.placeholder = i18n.t('mail.searching');
-        idInput.value = '';
-        loadItems(type, row);
-    }
-
-    function loadItems(type, row) {
-        var idInput = row.querySelector('.item-id-input');
-        var listId = idInput.getAttribute('list');
-        var datalist = document.getElementById(listId);
-        if (!datalist) return;
-
-        // Fetch items from API
-        fetch('/adminapi/searchGameData?type=' + type + '&q=&lang=' + encodeURIComponent(localStorage.getItem('adminui_lang') || 'en'))
-            .then(function (r) { return r.json(); })
-            .then(function (items) {
-                datalist.innerHTML = '';
-                idInput.placeholder = i18n.t('mail.searchOrEnterId') + ' (' + (items.length > 0 ? items[0].name : '') + '...)';
-                items.forEach(function (item) {
-                    var opt = document.createElement('option');
-                    opt.value = item.id.toString();
-                    opt.textContent = item.id + ' - ' + (item.name || '');
-                    datalist.appendChild(opt);
-                });
-            })
-            .catch(function () {
-                idInput.placeholder = i18n.t('mail.loadFailed');
-            });
-    }
-
-        // removeRow 中的提示
     function removeRow(btn) {
         const row = btn.closest('tr');
         const tbody = document.getElementById('attachmentBody');
@@ -581,32 +540,7 @@
         }
     }
 
-    function getAttachments() {
-        const rows = document.querySelectorAll('#attachmentBody tr');
-        const attachments = [];
-        let hasData = false;
-
-        rows.forEach(row => {
-            const select = row.querySelector('.reward-type-select');
-            const inputs = row.querySelectorAll('input');
-            const type = select ? select.value : '0';
-            const id = inputs[0] ? inputs[0].value.trim() : '';
-            const count = inputs[1] ? inputs[1].value.trim() : '';
-
-            if (type !== '0' || id || count) {
-                hasData = true;
-                attachments.push({
-                    Type: type || '0',
-                    Id: id || '0',
-                    Count: count || '0'
-                });
-            }
-        });
-
-        return hasData ? attachments : [];
-    }
-
-        // ============================================================
+    // ============================================================
     // 5. 弹窗
     // ============================================================
     function showAdminuiAlert(message, type) {
@@ -677,7 +611,13 @@
         }
 
         // 获取附件
-        const attachments = getAttachments();
+        let attachments;
+        try {
+            attachments = mailItems.attachments(document.querySelectorAll('#attachmentBody tr'));
+        } catch (error) {
+            showAdminuiAlert(error.message, 'error');
+            return;
+        }
         let attachmentParam = attachments.map(a => `${a.Type}-${a.Id}-${a.Count}`).join(',');
 
         // p1 = userId, p2 = pipe-delimited: senderId|title|content|validDays|attachments

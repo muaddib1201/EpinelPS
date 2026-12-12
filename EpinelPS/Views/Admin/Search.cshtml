@@ -127,8 +127,9 @@
             tr.className = 'result-row';
             tr.innerHTML =
                 '<td style="padding: 0.4rem 0.75rem;"><code style="background: #3d3d3f; color: #e0e0e0; padding: 2px 8px; border-radius: 3px; font-size: 0.9rem;">' + item.id + '</code></td>' +
-                '<td style="padding: 0.4rem 0.75rem; color: #ccc;">' + (item.name || '') + '</td>' +
+                '<td style="padding: 0.4rem 0.75rem; color: #ccc;"></td>' +
                 '<td style="padding: 0.4rem 0.75rem;"><button class="btn btn-sm btn-outline-primary" onclick="copyId(' + item.id + ')">' + i18n.t('search.copyId') + '</button></td>';
+            tr.cells[1].textContent = item.name || '';
             tbody.appendChild(tr);
         });
 

@@ -52,6 +52,7 @@
 	<ItemGroup>
 		<Protobuf Include="Protos\*.*" GrpcServices="Server" />
 		<EmbeddedResource Include="Data\EventBannerTitles.json" />
+		<EmbeddedResource Include="Data\AdminItemNames.json" />
 	</ItemGroup>
 
 	<ItemGroup>

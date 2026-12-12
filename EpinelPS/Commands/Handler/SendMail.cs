@@ -38,19 +38,13 @@ public class SendMailHandler(IExecutionContext context) : BaseHandler<SendMailPa
             foreach (var item in parameters.Attachments.Split(','))
             {
                 string[] attParts = item.Split('-');
-                if (attParts.Length != 3) continue;
+                // Never report success for a message with silently dropped attachments.
+                if (attParts.Length != 3 || !int.TryParse(attParts[0], out int type) || type <= 0 ||
+                    !int.TryParse(attParts[1], out int id) || (type == (int)Data.RewardType.Item && id <= 0) ||
+                    !int.TryParse(attParts[2], out int count) || count <= 0)
+                    return new HandleResult(false, "Invalid mail attachment. Check the type, ID and quantity.");
 
-                if (int.TryParse(attParts[0], out int type) &&
-                    int.TryParse(attParts[1], out int id) &&
-                    int.TryParse(attParts[2], out int count))
-                {
-                    attachments.Add(new MailAttachment
-                    {
-                        Type = type,
-                        Id = id,
-                        Count = count
-                    });
-                }
+                attachments.Add(new MailAttachment { Type = type, Id = id, Count = count });
             }
         }
 

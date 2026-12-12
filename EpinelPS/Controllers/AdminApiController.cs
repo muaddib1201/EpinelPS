@@ -111,6 +111,8 @@ public class AdminApiController(GameContext DbContext) : ControllerBase
 
             // p2 is pipe-delimited: senderId|title|content|validDays|attachments
             string[] parts = (req.p2 ?? "").Split('|');
+            if (parts.Length is < 4 or > 5)
+                return new RunCmdResponse { error = "Invalid mail format. The title and message cannot contain |." };
 
             var mailArgs = new[] { parts[0], parts[1], parts[2], parts[3] };
             if (parts.Length > 4 && !string.IsNullOrEmpty(parts[4]))
@@ -309,11 +311,11 @@ public class AdminApiController(GameContext DbContext) : ControllerBase
                 SearchCharacters(query, results);
                 break;
             case 5: // Item
-                SearchDict(GameData.Instance.itemMaterialTable, r => r.NameLocalkey, query, results);
-                SearchDict(GameData.Instance.ItemEquipTable, r => r.NameLocalkey, query, results);
-                SearchDict(GameData.Instance.ConsumableItems, r => r.NameLocalkey, query, results);
-                SearchDict(GameData.Instance.PieceItems, r => r.NameLocalkey, query, results);
-                SearchDict(GameData.Instance.ItemHarmonyCubeTable, r => r.NameLocalkey, query, results);
+                SearchItems(GameData.Instance.itemMaterialTable, r => r.NameLocalkey, query, results);
+                SearchItems(GameData.Instance.ItemEquipTable, r => r.NameLocalkey, query, results);
+                SearchItems(GameData.Instance.ConsumableItems, r => r.NameLocalkey, query, results);
+                SearchItems(GameData.Instance.PieceItems, r => r.NameLocalkey, query, results);
+                SearchItems(GameData.Instance.ItemHarmonyCubeTable, r => r.NameLocalkey, query, results);
                 break;
             case 6: // Frame
                 SearchDict(GameData.Instance.userFrameTable, r => r.NameLocalkey, query, results);
@@ -366,6 +368,25 @@ public class AdminApiController(GameContext DbContext) : ControllerBase
         }
 
         return Ok(results.Take(5000));
+    }
+
+    private static void SearchItems<T>(Dictionary<int, T> items, Func<T, string?> keyOf, string query, List<object> results)
+    {
+        foreach (var (id, item) in items)
+        {
+            var key = keyOf(item) ?? "";
+            var suffix = item is ItemConsumeRecord { UseType: ItemUseType.CurrencyTimeReward, UseValue: > 0 } box
+                ? $" {box.UseValue / 3600.0:0.##}h" : "";
+            var localized = AdminItemNames.Resolve(key, RequestLanguage.Value);
+            var name = (localized == key ? RealNameOrCleaned(key) : localized) + suffix;
+            var aliases = AdminItemNames.ChineseNames(key).Select(n => n + suffix)
+                .Where(n => n != name).Distinct().ToArray();
+            if (query.Length == 0 || id.ToString().Contains(query) ||
+                key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                aliases.Any(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                results.Add(new { id, name, aliases });
+        }
     }
 
     private static void SearchDict<T>(Dictionary<int, T> dict, Func<T, string?> nameSelector, string query, List<object> results) where T : class
