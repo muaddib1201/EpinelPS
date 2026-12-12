@@ -110,8 +110,11 @@ Assert(resent.Equals(first) && user.MpdDatas[83601].TotalPlayCount == 1 && user.
 var second = await Finish(Run(1, score: 9000, coin: 5, fuel: 1, duration: 61));
 Assert(second.Grade == MpdGrade.C && second.IsDailyRewarded && second.DailyReward == null && second.CutsceneId == 2 &&
     user.GetCurrencyVal(CurrencyType.FreeCash) == gems + 30, "Later runs keep the day's reward state, pay nothing more and open the next cutscene");
-Assert((await Finish(Run(1, score: 14999, duration: 62))).Grade == MpdGrade.B && (await Finish(Run(1, score: 15000, duration: 63))).Grade == MpdGrade.A,
-    "Grades follow the table thresholds");
+var third = await Finish(Run(1, score: 14999, duration: 62));
+var fourth = await Finish(Run(1, score: 15000, duration: 63));
+Assert(third.Grade == MpdGrade.B && fourth.Grade == MpdGrade.A, "Grades follow the table thresholds");
+Assert(third.CutsceneId == 3 && fourth.CutsceneId == 3,
+    "The fourth run needs a valid result scene even when only one cart has finished its story");
 var afterRuns = await Enter();
 Assert(afterRuns.UserScore == 21000 && afterRuns.LastPlayedCharacterId == 1 && afterRuns.CutsceneDataList.Select(c => c.CutsceneId).SequenceEqual([1, 2, 3]) &&
     afterRuns.CutsceneDataList.All(c => c.IsNew), "Best score, last cart and three new drift-cart cutscenes are saved");
@@ -200,6 +203,42 @@ var restored = await Enter();
 Assert(restored.UserScore == 21000 && restored.UpgradeCoin == 17 && restored.SkillLevels[2] == 1 && restored.IsDailyRewarded &&
     restored.MissionDataList.Count(m => m.IsReceived) == 5 && restored.CutsceneDataList.Count == 4, "Progress survives the real JSON save roundtrip");
 Console.WriteLine("PASS: saved progress survives reload");
+
+// Complete the other two stories, then exercise the result view with a mix of seen and unseen scenes.
+foreach (var (cart, id) in new[] { (2, 5), (2, 6), (3, 7), (3, 8), (3, 9) })
+    Assert((await Finish(Run(cart, score: 100, duration: 80 + id))).CutsceneId == id, $"Expected scene {id} for cart {cart}");
+seen.CutsceneIdList.Clear();
+seen.CutsceneIdList.AddRange([3, 4, 5, 6, 7, 9]);
+await Call<ResSetMpdCutsceneAsSeen>("/event/minigame/mpd/cutscene/set-seen", seen);
+var full = await Enter();
+Assert(full.CutsceneDataList.Count == 9 && full.CutsceneDataList.Single(c => c.IsNew).CutsceneId == 8,
+    "All stories should be unlocked with just scene 8 unread");
+gems = user.GetCurrencyVal(CurrencyType.FreeCash);
+var plays = user.MpdDatas[83601].TotalPlayCount;
+foreach (var (cart, id) in new[] { (1, 3), (2, 6), (3, 9) })
+{
+    var result = await Finish(Run(cart, score: 22000 + cart));
+    Assert(result.CutsceneId == id && data.EventMPDCutsceneTable.ContainsKey(result.CutsceneId),
+        $"GameOver must be able to look up a scene for cart {cart} after all stories are unlocked");
+}
+var lastRun = Run(3, score: 22003);
+ReloadSave();
+var savedState = user.MpdDatas[83601];
+var savedResult = ResFinishMpd.Parser.ParseFrom(ByteString.FromBase64(savedState.LastFinishResponse!));
+Assert(savedResult.CutsceneId == 9 && (await Finish(lastRun)).Equals(savedResult), "The result scene survives reload and retry");
+
+// Older servers cached completed runs without a scene. A retry must repair only the reply.
+var legacy = savedResult.Clone();
+legacy.CutsceneId = 0;
+savedState.LastFinishResponse = legacy.ToByteString().ToBase64();
+var points = savedState.TotalScore;
+Assert((await Finish(lastRun)).Equals(savedResult), "A legacy cached result must also have a valid scene on retry");
+ReloadSave();
+var replayed = await Enter();
+Assert(replayed.CutsceneDataList.Equals(full.CutsceneDataList) && replayed.UserScore == 22003 &&
+    user.MpdDatas[83601].TotalPlayCount == plays + 3 && user.MpdDatas[83601].TotalScore == points &&
+    user.GetCurrencyVal(CurrencyType.FreeCash) == gems, "Replays preserve story badges and retries cannot double count or pay");
+Console.WriteLine("PASS: completed cart stories and legacy resends keep valid result scenes without changing badges or rewards");
 
 CoreInfo Core() => (CoreInfo)typeof(User).Assembly.GetType("EpinelPS.Database.JsonDb", true)!.GetProperty("Instance")!.GetValue(null)!;
 void ReloadSave()
