@@ -385,9 +385,21 @@ public class AdminApiController(GameContext DbContext) : ControllerBase
                 key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 aliases.Any(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)))
-                results.Add(new { id, name, aliases });
+                results.Add(new { id, name, aliases, icon = ItemIcon(item) });
         }
     }
+
+    // Use static-data resource IDs so shared icons and duplicate display names stay independent.
+    private static string? ItemIcon(object item) => item switch
+    {
+        ItemMaterialRecord material => material.ResourceId?.ToLowerInvariant(),
+        ItemConsumeRecord box => box.ResourceId?.ToLowerInvariant(),
+        ItemEquipRecord equipment => equipment.ResourceId?.ToLowerInvariant(),
+        ItemHarmonyCubeRecord cube => $"ie_{cube.ResourceId}",
+        ItemPieceRecord piece when piece.ResourceId >= 50000 => $"im_{piece.ResourceId}",
+        ItemPieceRecord piece => $"si_c{piece.ResourceId:D3}_00_s",
+        _ => null
+    };
 
     private static void SearchDict<T>(Dictionary<int, T> dict, Func<T, string?> nameSelector, string query, List<object> results) where T : class
     {

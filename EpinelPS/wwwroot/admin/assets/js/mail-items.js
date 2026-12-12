@@ -21,8 +21,8 @@ const mailItems = (() => {
             const request = fetch(url).then(response => {
                 if (!response.ok) throw new Error(response.status);
                 return response.json();
-            }).then(rows => rows.map(({id, name, aliases = []}) => ({
-                id: String(id), name, keys: [name, ...aliases].filter(Boolean).map(normalize)
+            }).then(rows => rows.map(({id, name, icon, aliases = []}) => ({
+                id: String(id), name, icon, keys: [name, ...aliases].filter(Boolean).map(normalize)
             }))).catch(() => {
                 catalogs.delete(key);
                 return null;
@@ -57,11 +57,29 @@ const mailItems = (() => {
         });
     }
 
+    function addIcon(container, item, lazy) {
+        if (!item.icon || !/^[a-z0-9_.-]+$/.test(item.icon)) return;
+        const image = document.createElement('img');
+        image.className = 'mail-item-icon';
+        image.alt = '';
+        if (lazy) image.loading = 'lazy';
+        image.addEventListener('error', () => image.remove(), {once: true});
+        image.src = '/admin/assets/item-icons/' + item.icon + '.png';
+        container.prepend(image);
+    }
+
+    function clearSelection(input) {
+        delete input.dataset.id;
+        input.parentElement.querySelector('.mail-item-icon')?.remove();
+    }
+
     function choose(input, item) {
         const select = input.closest('tr').querySelector('select');
         if (select.value === '0') select.value = itemType;
         input.value = item.name + ' · ' + item.id;
+        clearSelection(input);
         input.dataset.id = item.id;
+        addIcon(input.parentElement, item, false);
         if (owner === input) hide();
     }
 
@@ -88,6 +106,7 @@ const mailItems = (() => {
             option.id = 'mailOption' + i;
             option.setAttribute('role', 'option');
             option.textContent = item.name;
+            addIcon(option, item, true);
             const code = document.createElement('span');
             code.textContent = item.id;
             option.append(code);
@@ -123,11 +142,11 @@ const mailItems = (() => {
         select.addEventListener('change', () => {
             request = items = null;
             input.value = '';
-            delete input.dataset.id;
+            clearSelection(input);
             hide();
         });
         input.addEventListener('input', () => {
-            delete input.dataset.id;
+            clearSelection(input);
             search();
         });
         input.addEventListener('focus', () => {

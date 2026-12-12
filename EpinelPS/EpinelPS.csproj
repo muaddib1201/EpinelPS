@@ -53,6 +53,9 @@
 		<Protobuf Include="Protos\*.*" GrpcServices="Server" />
 		<EmbeddedResource Include="Data\EventBannerTitles.json" />
 		<EmbeddedResource Include="Data\AdminItemNames.json" />
+		<!-- Optional, local-only sprites. Keep client artwork out of source control. -->
+		<Content Include="../.nikke/mail-icons/*.png" Link="wwwroot/admin/assets/item-icons/%(Filename)%(Extension)"
+		         CopyToPublishDirectory="PreserveNewest" />
 	</ItemGroup>
 
 	<ItemGroup>

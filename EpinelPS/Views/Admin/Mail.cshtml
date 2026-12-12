@@ -411,6 +411,21 @@
     }
     #attachmentTable th:nth-child(2) { width: 42%; }
     #attachmentTable .item-id-input { min-width: 12rem; }
+    .mail-item-field {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+    }
+    .mail-item-icon {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        padding: 2px;
+        border: 1px solid var(--adminui-gray);
+        border-radius: 6px;
+        object-fit: contain;
+        background: linear-gradient(150deg, #484b57, #282b34);
+    }
     #mailItemOptions {
         position: fixed;
         z-index: 1040;
@@ -427,15 +442,14 @@
     #mailItemOptions [role="option"] {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 0.75rem;
-        padding: 0.5rem;
+        gap: 0.625rem;
+        padding: 0.3rem 0.5rem;
         cursor: pointer;
         border-radius: var(--radius-sm);
     }
     #mailItemOptions [role="option"]:hover,
     #mailItemOptions [aria-selected="true"] { background: rgba(56, 178, 121, 0.25); }
-    #mailItemOptions span { opacity: 0.8; font-variant-numeric: tabular-nums; }
+    #mailItemOptions span { margin-left: auto; opacity: 0.8; font-variant-numeric: tabular-nums; }
 </style>
 
 <script src="/admin/assets/js/mail-items.js" asp-append-version="true"></script>
@@ -518,10 +532,12 @@
         row.innerHTML = `
             <td>${generateRewardTypeSelect(0)}</td>
             <td>
-                <input type="text" class="form-control form-control-sm item-id-input"
+                <div class="mail-item-field">
+                    <input type="text" class="form-control form-control-sm item-id-input"
                        role="combobox" aria-controls="mailItemOptions" aria-expanded="false"
                        aria-autocomplete="list" autocomplete="off" data-i18n-placeholder="mail.searchOrEnterId"
                        placeholder="${i18n.t('mail.searchOrEnterId')}" />
+                </div>
             </td>
             <td><input type="text" inputmode="numeric" class="form-control form-control-sm item-count"
                        data-i18n-placeholder="mail.quantity" placeholder="${i18n.t('mail.quantity')}" /></td>
