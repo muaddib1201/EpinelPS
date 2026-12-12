@@ -18,7 +18,7 @@
     }
     @if (Model == null)
     {
-        <p class="cup-panel">暂无进行中的赛季。请先在游戏中进入冠军竞技场，确认已有 8 名符合资格的选手。</p>
+        <p class="cup-panel">暂无进行中的赛季。请先在游戏中进入冠军竞技场，确认有 8 名符合资格的选手和 56 名可参赛的托管 NPC。</p>
     }
     else
     {
@@ -30,7 +30,7 @@
             <div>
                 <p>@Local(Model.StartUtc) 至 @Local(Model.EndUtc)（北京时间）</p>
                 <h2>@Model.Active.Round <strong>@(expired ? "已结束" : Model.Active.Label)</strong></h2>
-                <p>已完成 @Model.Played / 19 场 · @(Model.TeamCount) 局 @(Model.TeamCount / 2 + 1) 胜</p>
+                <p>已完成 @Model.Played / 159 场 · @(Model.TeamCount) 局 @(Model.TeamCount / 2 + 1) 胜</p>
             </div>
             <div class="cup-control">
                 @if (Model.Target is int target)
@@ -46,6 +46,7 @@
                         <summary>@action</summary>
                         <form method="post" asp-controller="Admin" asp-action="AdvanceChampionArena">
                             <input type="hidden" name="season" value="@Model.StartUtc.Ticks" />
+                            <input type="hidden" name="phaseCount" value="@Model.Schedule.Length" />
                             <input type="hidden" name="current" value="@Model.Current" />
                             <input type="hidden" name="target" value="@target" />
                             <p>@effect</p>
@@ -94,8 +95,9 @@
                 }
                 <section class="cup-panel">
                     <h2>小组循环赛</h2>
+                    <p>16 组各 4 人，小组排名决定 64 强交叉对阵。点击下方分区查看对阵及比分。</p>
                     <div class="cup-groups">
-                        @foreach (var group in Model.Players.GroupBy(p => p.Group))
+                        @foreach (var group in Model.Players.Where(p => p.Group <= 2).GroupBy(p => p.Group))
                         {
                             <table>
                                 <caption>第 @group.Key 组</caption>
@@ -112,10 +114,67 @@
                             </table>
                         }
                     </div>
-                    <p>每位选手与同组对手各战 1 场。按胜场、净胜局和种子顺序排名，八强赛交叉配对。</p>
+                    <details class="cup-more">
+                        <summary>查看第 3 至 16 组战绩</summary>
+                        <div class="cup-groups">
+                        @foreach (var g in Model.Players.Where(p => p.Group > 2).GroupBy(p => p.Group))
+                        {
+                            <table><caption>第 @g.Key 组</caption>
+                                <thead><tr><th>选手</th><th>胜</th><th>负</th></tr></thead>
+                                <tbody>
+                                @foreach (var row in g)
+                                {
+                                    <tr><th>@row.Name</th><td>@row.Wins</td><td>@row.Losses</td></tr>
+                                }
+                                </tbody>
+                            </table>
+                        }
+                        </div>
+                    </details>
                 </section>
                 <section class="cup-panel">
-                    <h2>淘汰赛对阵</h2>
+                    <h2>晋级赛 · 64 强至 16 强</h2>
+                    <p>8 个分区，各产生 1 名八强选手。高亮显示每场胜者。</p>
+                    @for (int sectionId = 1; sectionId <= 8; sectionId++)
+                    {
+                        int slot = sectionId;
+                        var qualifier = Model.Matches.FirstOrDefault(m => m.Size == 16 && m.Index == slot);
+                        var advancing = qualifier != null && qualifier.Winner != 0 ? players[qualifier.Winner].Name : "待定";
+                        <details class="cup-more" open="@(slot == 1 && Model.Current < 13)">
+                            <summary>第 @slot 区 · 小组 @(2*slot-1) / @(2*slot)　晋级八强　@advancing</summary>
+                            <div class="cup-draw">
+                            @foreach (int n in new[] {64, 32, 16})
+                            {
+                                <section>
+                                    <h3>@n 强赛</h3>
+                                    <div>
+                                    @for (int j = 1; j <= n / 16; j++)
+                                    {
+                                        int index = (slot-1)*(n/16)+j;
+                                        var game = Model.Matches.FirstOrDefault(m => m.Size == n && m.Index == index);
+                                        <div class="cup-pair">
+                                            @if (game == null) { <span>等待上轮结果</span> }
+                                            else
+                                            {
+                                                @foreach (var side in new[] {game.Red, game.Blue})
+                                                {
+                                                    <div class="cup-row @(side == game.Winner ? "cup-won" : "")">
+                                                        <span>@players[side].Name</span>
+                                                        <b>@(game.Winner == 0 ? "–" : (game.Red == side ? game.RedWins : game.BlueWins).ToString())</b>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
+                                    </div>
+                                </section>
+                            }
+                            </div>
+                        </details>
+                    }
+                </section>
+                <section class="cup-panel">
+                    <h2>冠军争霸赛 · 八强至决赛</h2>
                     <div class="cup-draw">
                         @foreach (var (size, label) in new[] { (8, "八强赛"), (4, "四强赛"), (2, "决赛") })
                         {
@@ -128,7 +187,7 @@
                                         <div class="cup-pair">
                                             @if (duel == null)
                                             {
-                                                <span>@(size == 8 ? "等待小组赛结果" : $"{(size == 4 ? "八强" : "四强")}第 {2*i-1}、{2*i} 场胜者")</span>
+                                                <span>@(size == 8 ? $"第 {2*i-1}、{2*i} 区胜者" : $"{(size == 4 ? "八强" : "四强")}第 {2*i-1}、{2*i} 场胜者")</span>
                                             }
                                             else
                                             {
@@ -152,9 +211,9 @@
                     <section class="cup-panel">
                         <h2>对战明细</h2>
                         <p>展开对阵查看每局战力和胜者。淘汰赛还会显示应援票数。</p>
-                        @foreach (var m in Model.Matches.OrderByDescending(m => m.Size switch { 0 => 0, 8 => 1, 4 => 2, _ => 3 }).ThenBy(m => m.Index))
+                        @foreach (var m in Model.Matches.OrderByDescending(m => m.Size switch { 0 => 0, _ => 100 - m.Size }).ThenBy(m => m.Index))
                         {
-                            var label = m.Size switch { 0 => $"第 {players[m.Red].Group} 组", 8 => "八强", 4 => "四强", _ => "决赛" };
+                            var label = m.Size switch { 0 => $"第 {players[m.Red].Group} 组", 2 => "决赛", _ => $"{m.Size} 强" };
                             <details class="cup-match">
                                 <summary>
                                     <span>@label</span>
@@ -214,6 +273,7 @@
 .cup-draw section>div{display:flex;flex-direction:column;justify-content:space-around;min-height:288px}
 .cup-pair{padding:8px 10px;font-size:.87rem;background:#30303f;border-left:2px solid #9281bb;overflow-wrap:anywhere}
 .cup-pair>span{color:var(--hint)}.cup-pair .cup-row+.cup-row{border-top:1px solid #4c4b60}
+.cup-more>summary{padding:12px 0;border-bottom:1px solid var(--line);color:var(--glow);cursor:pointer}
 .cup-match summary{display:grid;grid-template-columns:4em 1fr 4em 1fr;align-items:center;padding:12px 0;cursor:pointer;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .cup-match summary span:first-child{color:var(--hint);font-size:.8rem}.cup-match summary span:nth-child(2){text-align:right}
 .cup-match summary span:last-child::after{content:"＋";float:right;color:var(--hint)}

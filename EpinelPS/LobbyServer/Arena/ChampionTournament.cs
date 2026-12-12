@@ -14,8 +14,12 @@ internal sealed partial class ArenaService
     private static readonly (int Hour, PhaseType Type)[] Phases =
     [
         (0, PhaseType.TeamSet), (72, PhaseType.LeagueWait), (78, PhaseType.LeagueBattle),
-        (96, PhaseType.LeagueResult), (120, PhaseType.TeamSet8), (168, PhaseType.BattleWait8),
-        (174, PhaseType.Betting8), (192, PhaseType.Battle8), (193, PhaseType.Battle8Result),
+        (96, PhaseType.LeagueResult),
+        (100, PhaseType.Betting64), (116, PhaseType.Battle64), (117, PhaseType.Battle64Result),
+        (124, PhaseType.Betting32), (140, PhaseType.Battle32), (141, PhaseType.Battle32Result),
+        (148, PhaseType.Betting16), (164, PhaseType.Battle16), (165, PhaseType.Battle16Result),
+        (168, PhaseType.TeamSet8), (186, PhaseType.BattleWait8),
+        (190, PhaseType.Betting8), (206, PhaseType.Battle8), (207, PhaseType.Battle8Result),
         (216, PhaseType.Betting4), (240, PhaseType.Battle4), (241, PhaseType.Battle4Result),
         (264, PhaseType.TeamSet2), (288, PhaseType.BattleWait2), (294, PhaseType.Betting2),
         (312, PhaseType.Battle2), (313, PhaseType.Battle2Result)
@@ -39,9 +43,11 @@ internal sealed partial class ArenaService
         PhaseType.TeamSet2 => CupStage.Tournament2, _ => null
     };
     private static bool CanEdit(ChampionSeason cup, ChampionSeed p, CupStage stage) =>
-        stage != CupStage.Tournament2 || cup.Matches.Any(m => m.Size == 2 && (m.Blue == p.Id || m.Red == p.Id));
+        stage == CupStage.League || cup.Matches.Any(m => m.Size == (stage == CupStage.Tournament8 ? 8 : 2)
+            && (m.Blue == p.Id || m.Red == p.Id));
     private static int CheerSize(PhaseType type) => type switch
     {
+        PhaseType.Betting64 => 64, PhaseType.Betting32 => 32, PhaseType.Betting16 => 16,
         PhaseType.Betting8 => 8, PhaseType.Betting4 => 4, PhaseType.Betting2 => 2, _ => 0
     };
 
@@ -66,7 +72,7 @@ internal sealed partial class ArenaService
 
     private static CupStage StageFor(ChampionMatch m) => m.Size switch
     {
-        0 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8
+        0 or 64 or 32 or 16 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8
     };
 
     // Reorder intact squads once, using only the opponent's previous locked roster.
@@ -139,31 +145,74 @@ internal sealed partial class ArenaService
         foreach (var m in c.Matches.Where(m => m.Size == 0)) Play(c, m);
     }
 
+    // Opt-in conversion of a legacy eight-player cup. Never discard a played knockout or a cheer.
+    internal static void RestoreQualifying(ChampionSeason cup, long seasonTicks, DateTime utc)
+    {
+        if (cup.StartUtc.Ticks != seasonTicks || cup.Settled || cup.Players.Count != 8 ||
+            cup.Cheers.Count != 0 || cup.Matches.Count != 16 ||
+            cup.Matches.Count(m => m.Size == 0 && m.Winner != 0) != 12 ||
+            cup.Matches.Count(m => m.Size == 8 && m.Winner == 0 && m.Rounds.Count == 0) != 4 ||
+            cup.EarlyStartsUtc == null || cup.EarlyStartsUtc.Keys.Any(h => h is not (78 or 96 or 120)) ||
+            utc < At(cup, 96) || utc >= At(cup, 116) ||
+            cup.Players.Any(p => !p.Npc && p.Lineups.Any(l => l.Stage != 0)))
+            throw new InvalidOperationException("Season no longer eligible for qualifying restoration.");
+        if (!AddNpcGroups(cup)) throw new InvalidDataException("Missing eligible NPCs.");
+        cup.Matches.RemoveAll(m => m.Size == 8);
+        foreach (var p in cup.Players.Where(p => p.Npc)) p.Lineups.RemoveAll(l => l.Stage != 0);
+        // Use the same match IDs as the previously displayed exhibition results.
+        for (int group = 3; group <= 16; group++)
+        {
+            var league = new ChampionSeason { StartUtc = cup.StartUtc, TeamCount = cup.TeamCount,
+                Players = cup.Players.Where(p => p.Group == group).ToList() };
+            PlayLeague(league);
+            foreach (var m in league.Matches)
+            {
+                m.Index = cup.Matches.Count + 1;
+                cup.Matches.Add(m);
+            }
+        }
+        cup.EarlyStartsUtc.Remove(120);
+        cup.EarlyStartsUtc[100] = utc;
+        DrawQualifying(cup);
+    }
+
+    private static readonly (int Size, int Hour)[] KnockoutRounds =
+        [(64, 116), (32, 140), (16, 164), (8, 206), (4, 240), (2, 312)];
+
+    private static void DrawQualifying(ChampionSeason cup)
+    {
+        if (cup.Players.Count != 64 || cup.Players.Select(p => p.Id).Distinct().Count() != 64)
+            throw new InvalidDataException("The qualifying draw requires 64 distinct participants.");
+        // Separate group winners from runners-up until the last match in their qualifying section.
+        for (int group = 1; group <= 16; group += 2)
+        {
+            var a = LeagueOrder(cup, group).ToArray();
+            var b = LeagueOrder(cup, group + 1).ToArray();
+            foreach (int i in new[] { 0, 2, 3, 1 }) Pair(cup, 64, a[i].Id, b[3-i].Id);
+        }
+    }
+
     private static void AdvanceChampionship(ArenaWorld world, DateTime utc)
     {
         if (world.Championship is not { Settled: false } c || utc < At(c, 78)) return;
         PlayLeague(c);
         if (utc < At(c, 96)) return;
-        if (!c.Matches.Any(m => m.Size == 8))
+        if (!c.Matches.Any(m => m.Size > 0)) DrawQualifying(c);
+        foreach (var (size, hour) in KnockoutRounds)
         {
-            var a = LeagueOrder(c, 1).ToArray();
-            var b = LeagueOrder(c, 2).ToArray();
-            foreach (int i in new[] { 0, 2, 3, 1 }) Pair(c, 8, a[i].Id, b[3-i].Id);
-        }
-        foreach (var (size, hour) in new[] { (8, 192), (4, 240), (2, 312) })
-        {
-            if (size == 8) PrepareNpcTeams(c, size, 120, utc);
+            if (size == 8) PrepareNpcTeams(c, size, 168, utc);
             if (size == 2) PrepareNpcTeams(c, size, 264, utc);
             if (utc < At(c, hour)) return;
             var matches = c.Matches.Where(m => m.Size == size).OrderBy(m => m.Index).ToArray();
+            if (matches.Length != size / 2) throw new InvalidDataException($"Incomplete round of {size}");
             foreach (var m in matches) Play(c, m);
             if (size > 2 && !c.Matches.Any(m => m.Size == size / 2))
                 for (int i = 0; i < matches.Length; i += 2) Pair(c, size / 2, matches[i].Winner, matches[i+1].Winner);
         }
         var final = c.Matches.Single(m => m.Size == 2);
-        int Finish(long id) => final.Winner == id ? 8 :
-            c.Matches.Any(m => m.Size == 2 && (m.Red == id || m.Blue == id)) ? 7 :
-            c.Matches.Any(m => m.Size == 4 && (m.Red == id || m.Blue == id)) ? 6 : 5;
+        int Finish(long id) => final.Winner == id ? 8 : c.Matches
+            .Where(m => m.Size > 0 && (m.Red == id || m.Blue == id))
+            .Select(m => (int)MatchType(m.Size) + 2).DefaultIfEmpty(1).Max();
         var rankings = c.Players.OrderByDescending(p => Finish(p.Id)).ThenByDescending(p => LeagueWins(c, p.Id))
             .ThenBy(p => p.Seed).Select((p,i) => new ChampionFinish(p.Id, i+1, Finish(p.Id), p.Profile)).ToList();
         world.ChampionResults.Add(new(c.StartUtc, At(c,312), rankings));

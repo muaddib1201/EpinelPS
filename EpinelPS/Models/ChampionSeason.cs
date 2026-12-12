@@ -10,7 +10,7 @@ public sealed class ChampionSeason
     // Keyed by the original schedule hour, without moving the season or any later deadline.
     [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
     public Dictionary<int, DateTime>? EarlyStartsUtc { get; set; }
-    // Read-only exhibition pool, never included in the playoff draw or reward calculations.
+    // Frozen NPC profiles shared by qualifying groups and spectator pages.
     public List<ChampionSeed>? ExhibitionPlayers { get; set; }
     public int Level { get; set; }
     public int TeamCount { get; set; }

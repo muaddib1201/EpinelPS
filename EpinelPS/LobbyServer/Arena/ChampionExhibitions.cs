@@ -6,7 +6,7 @@ namespace EpinelPS.LobbyServer.Arena;
 
 internal sealed partial class ArenaService
 {
-    // Extra client pages are exhibitions. Keep one frozen profile per eligible NPC
+    // Freeze eligible NPCs before assigning groups. Keep one frozen profile per eligible NPC
     // so returning to a group or inspecting a player never rerolls its lineup.
     private List<ChampionSeed> ExhibitionPool(ChampionSeason cup)
     {
@@ -28,7 +28,11 @@ internal sealed partial class ArenaService
 
     private List<ChampionSeed> ExhibitionGroup(int number)
     {
-        var pool = Cup.ExhibitionPlayers ??= ExhibitionPool(Cup);
+        return FrozenGroup(Cup.ExhibitionPlayers ??= ExhibitionPool(Cup), number);
+    }
+
+    private static List<ChampionSeed> FrozenGroup(List<ChampionSeed> pool, int number)
+    {
         int rows = pool.Count / 4;
         if (rows == 0) return [];
         // Four separate columns prevent duplicate players in a group. Exhaust
@@ -43,6 +47,22 @@ internal sealed partial class ArenaService
                 Profile = npc.Profile, Lineups = npc.Lineups });
         }
         return members;
+    }
+
+    // Groups 3-16 use the same frozen rosters previously shown to spectators.
+    private static bool AddNpcGroups(ChampionSeason cup)
+    {
+        if (cup.ExhibitionPlayers is not { Count: >= 56 } pool) return false;
+        var ids = cup.Players.Select(p => p.Id).ToHashSet();
+        for (int number = 3; number <= 16; number++)
+        foreach (var npc in FrozenGroup(pool, number))
+        {
+            if (!ids.Add(npc.Id) || npc.Lineups.Count == 0) return false;
+            npc.Seed = cup.Players.Count + 1;
+            npc.Lineups = [npc.Lineups.Single(l => l.Stage == 0)];
+            cup.Players.Add(npc);
+        }
+        return true;
     }
 
     // Recompute the same six matches on demand, isolated from the real bracket.

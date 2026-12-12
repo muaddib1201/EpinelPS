@@ -67,6 +67,12 @@ internal class Program
             }
 
             Console.WriteLine("Initializing database");
+            const string restoreOption = "--restore-champion64=";
+            if (args.SingleOrDefault(a => a.StartsWith(restoreOption, StringComparison.Ordinal)) is { } restore)
+            {
+                var cup = JsonDb.Instance.Arena?.Championship ?? throw new InvalidOperationException("No active cup");
+                LobbyServer.Arena.ArenaService.RestoreQualifying(cup, long.Parse(restore[restoreOption.Length..]), DateTime.UtcNow);
+            }
             MiracleSnowRecruitment.Initialize(JsonDb.Instance, DateTimeOffset.UtcNow);
             JsonDb.Save();
 

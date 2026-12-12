@@ -39,7 +39,16 @@ internal sealed partial class ArenaService
             cup.Players.Add(new ChampionSeed { Id = (long)u.ID, Seed = seed, Group = seed is 1 or 4 or 5 or 8 ? 1 : 2,
                 Npc = u.ManagedNpc != null, Points = Points(u), LastFinish = previous?.Condition ?? 0,
                 Profile = profile.ToByteArray(), Lineups = [lineup] });
-            if (cup.Players.Count == 8) return cup;
+            if (cup.Players.Count == 8)
+            {
+                cup.ExhibitionPlayers = ExhibitionPool(cup);
+                if (!AddNpcGroups(cup))
+                {
+                    Logging.Warn("[ChampionArena] Not enough distinct NPC squads for the 64-player field.");
+                    return null;
+                }
+                return cup;
+            }
         }
         return null;
     }

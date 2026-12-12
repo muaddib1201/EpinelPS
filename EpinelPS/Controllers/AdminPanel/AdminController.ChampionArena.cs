@@ -13,13 +13,13 @@ public partial class AdminController
     }
 
     [HttpPost("ChampionArena/Advance"), ValidateAntiForgeryToken]
-    public IActionResult AdvanceChampionArena([FromForm] long? season, [FromForm] int? current, [FromForm] int? target)
+    public IActionResult AdvanceChampionArena([FromForm] long? season, [FromForm] int? current, [FromForm] int? target, [FromForm] int? phaseCount)
     {
         if (!CheckAuth(HttpContext)) return Unauthorized();
         if (!ModelState.IsValid || season == null || current == null || target == null) return BadRequest();
         try
         {
-            if (!ArenaService.StepChampionship(ScheduleNowUtc, season.Value, current.Value, target.Value))
+            if (phaseCount != ArenaService.ChampionPhaseCount || !ArenaService.StepChampionship(ScheduleNowUtc, season.Value, current.Value, target.Value))
             {
                 Response.StatusCode = StatusCodes.Status409Conflict;
                 ViewData["StepError"] = "赛程已变化或目标节点无效。本次操作未执行，请核对当前进度。";

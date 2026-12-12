@@ -84,7 +84,7 @@ internal sealed partial class ArenaService
     internal ResGetChampionArenaGroupList Groups(int group)
     {
         int resolved = ViewGroup(group);
-        var members = resolved <= 2 ? Cup.Players.Where(p => p.Group == resolved) : ExhibitionGroup(resolved);
+        var members = resolved <= 16 ? Cup.Players.Where(p => p.Group == resolved) : ExhibitionGroup(resolved);
         var list = new ResGetChampionArenaGroupList { GroupUsers = { members.Select(GroupPlayer) } };
         Logging.WriteLine($"[ChampionArena] group requested={group} resolved={resolved} members={list.GroupUsers.Count} " +
             $"phase={Phase(Cup, now).Type} representatives={list.GroupUsers.Sum(u => u.Characters.Count)}");
@@ -93,7 +93,7 @@ internal sealed partial class ArenaService
     internal ResGetChampionArenaGroupResultList GroupResult(int group)
     {
         int resolved = ViewGroup(group);
-        var league = resolved <= 2 ? Cup : ExhibitionResults(resolved);
+        var league = resolved <= 16 ? Cup : ExhibitionResults(resolved);
         return new()
         {
             User = { LeagueOrder(league, resolved).Select((p,i) => new NetChampionArenaGroupRanker
@@ -106,23 +106,37 @@ internal sealed partial class ArenaService
 
     private static ChampionArenaBattleType MatchType(int size) => size switch
     {
-        8 => ChampionArenaBattleType.Battle8, 4 => ChampionArenaBattleType.Battle4, _ => ChampionArenaBattleType.Battle2
+        64 => ChampionArenaBattleType.Battle64, 32 => ChampionArenaBattleType.Battle32,
+        16 => ChampionArenaBattleType.Battle16, 8 => ChampionArenaBattleType.Battle8,
+        4 => ChampionArenaBattleType.Battle4, 2 => ChampionArenaBattleType.Battle2,
+        _ => throw new ArgumentOutOfRangeException(nameof(size))
     };
+    // Eight sections, each with four first-round matches, two second-round matches and one decider.
+    private static int Section(ChampionMatch m) => m.Size >= 16 ? 1 + (m.Index - 1) / (m.Size / 16) : 1;
     private NetChampionArenaMatch MatchView(ChampionMatch m) => new()
     {
         Type = MatchType(m.Size), MatchId = ByteString.CopyFrom(m.Id), RedUser = ChampionUser(Seed(Cup,m.Red), StageFor(m)),
         BlueUser = ChampionUser(Seed(Cup,m.Blue), StageFor(m)), WinnerUsn = m.Winner, IsMatch = m.Winner != 0,
-        TournamentGroupId = 1, MatchGroupId = m.Index
+        TournamentGroupId = Section(m), MatchGroupId = m.Size >= 16 ? 1 + (m.Index - 1) % (m.Size / 16) : m.Index
     };
 
-    internal ResChampionArenaMatchList Knockout() => new()
+    internal ResChampionArenaMatchList Knockout(int group)
     {
-        TournamentGroup = 1, Matches = { Cup.Matches.Where(m => m.Size > 0).Select(MatchView) },
-        BettingHistory = CurrentPick(), NonReceivedBettingHistory = PendingCheer(), BettingMatchGroup = 1
-    };
+        var own = Cup.Matches.FirstOrDefault(m => m.Size == 64 && (m.Red == Viewer || m.Blue == Viewer));
+        int section = group is >= 1 and <= 8 ? group : own == null ? 1 : Section(own);
+        var pick = CurrentPick();
+        var supported = Cup.Matches.FirstOrDefault(m => m.Size >= 16 && MyCheer(m) != null && m.Winner == 0);
+        return new()
+        {
+            TournamentGroup = section,
+            Matches = { Cup.Matches.Where(m => m.Size >= 16 && Section(m) == section).Select(MatchView) },
+            BettingHistory = pick, NonReceivedBettingHistory = PendingCheer(),
+            BettingMatchGroup = supported == null ? section : Section(supported)
+        };
+    }
     internal ResChampionArenaFinalList Finals() => new()
     {
-        Matches = { Cup.Matches.Where(m => m.Size == 2).Select(MatchView) },
+        Matches = { Cup.Matches.Where(m => m.Size is 8 or 4 or 2).Select(MatchView) },
         BettingHistory = CurrentPick(), NonReceivedBettingHistory = PendingCheer()
     };
     internal ResChampionArenaLastMatch LastChampionMatch()

@@ -12,9 +12,18 @@ internal sealed partial class ArenaService
         {
             PhaseType.TeamSet => ("小组循环赛", "队伍编成", "", ""),
             PhaseType.LeagueWait => ("小组循环赛", "战斗等待", "锁定小组阵容", "结束小组赛编队，保留选手最后保存的阵容。"),
-            PhaseType.LeagueBattle => ("小组循环赛", "战斗中", "触发小组赛", "按已锁定的阵容计算两组共 12 场比赛，生成胜负和比分。"),
-            PhaseType.LeagueResult => ("小组循环赛", "结果公布", "公布小组赛结果", "按小组排名交叉配对，生成 4 场八强赛对阵。"),
-            PhaseType.TeamSet8 => ("八强赛", "队伍编成", "开放八强编队", "开放八强阵容调整，保留小组赛阵容记录。"),
+            PhaseType.LeagueBattle => ("小组循环赛", "战斗中", "触发小组赛", "按已锁定的阵容计算16 组共 96 场比赛，生成胜负和比分。"),
+            PhaseType.LeagueResult => ("小组循环赛", "结果公布", "公布小组赛结果", "按小组排名交叉配对，生成 32 场 64 强赛对阵。"),
+            PhaseType.Betting64 => ("64 强赛", "应援中", "开放 64 强应援", "每人本轮可支持一位选手。沿用小组赛锁定的阵容。"),
+            PhaseType.Battle64 => ("64 强赛", "战斗中", "触发 64 强赛", "截止应援，计算 32 场比赛，胜者进入 32 强。"),
+            PhaseType.Battle64Result => ("64 强赛", "结果公布", "公布 64 强赛结果", "展示本轮战绩和晋级选手。"),
+            PhaseType.Betting32 => ("32 强赛", "应援中", "开放 32 强应援", "每人本轮可支持一位选手。沿用小组赛锁定的阵容。"),
+            PhaseType.Battle32 => ("32 强赛", "战斗中", "触发 32 强赛", "截止应援，计算 16 场比赛，胜者进入 16 强。"),
+            PhaseType.Battle32Result => ("32 强赛", "结果公布", "公布 32 强赛结果", "展示本轮战绩和晋级选手。"),
+            PhaseType.Betting16 => ("16 强赛", "应援中", "开放 16 强应援", "每人本轮可支持一位选手。沿用小组赛锁定的阵容。"),
+            PhaseType.Battle16 => ("16 强赛", "战斗中", "触发 16 强赛", "截止应援，计算 8 场比赛，胜者进入 8 强。"),
+            PhaseType.Battle16Result => ("16 强赛", "结果公布", "公布 16 强赛结果", "展示本轮战绩和晋级选手。"),
+            PhaseType.TeamSet8 => ("八强赛", "队伍编成", "开放八强编队", "仅晋级八强的选手可调整阵容，保留小组赛阵容记录。"),
             PhaseType.BattleWait8 => ("八强赛", "战斗等待", "锁定八强阵容", "结束八强编队，四强赛沿用此阵容。"),
             PhaseType.Betting8 => ("八强赛", "应援中", "开放八强应援", "允许玩家选择本轮支持的选手。"),
             PhaseType.Battle8 => ("八强赛", "战斗中", "触发八强赛", "截止应援，计算 4 场比赛并生成四强对阵。"),
@@ -39,10 +48,9 @@ internal sealed partial class ArenaService
     {
         if (utc < cup.StartUtc || utc >= cup.EndUtc) return null;
         if (!cup.Settled && ((utc >= At(cup, 78) && !cup.Matches.Any(m => m.Size == 0 && m.Winner != 0)) ||
-            (utc >= At(cup, 96) && !cup.Matches.Any(m => m.Size == 8)) ||
-            (utc >= At(cup, 192) && !cup.Matches.Any(m => m.Size == 4)) ||
-            (utc >= At(cup, 240) && !cup.Matches.Any(m => m.Size == 2)) ||
-            utc >= At(cup, 312))) return current;
+            (utc >= At(cup, 96) && !cup.Matches.Any(m => m.Size == 64)) ||
+            KnockoutRounds.Any(r => utc >= At(cup, r.Hour) &&
+                cup.Matches.Count(m => m.Size == r.Size && m.Winner != 0) != r.Size / 2))) return current;
         return current + 1 < Phases.Length ? current + 1 : null;
     }
 
@@ -68,6 +76,8 @@ internal sealed partial class ArenaService
                 Phases.Select(p => Describe(cup, p.Hour, p.Type)).ToArray(), entrants, scores, cup.TeamCount);
         }
     }
+
+    internal static int ChampionPhaseCount => Phases.Length;
 
     internal static bool StepChampionship(DateTime utc, long seasonTicks, int current, int target)
     {

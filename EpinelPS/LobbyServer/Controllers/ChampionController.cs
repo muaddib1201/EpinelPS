@@ -42,7 +42,7 @@ public sealed partial class ArenaController
     [HttpPost("champion/match/list")]
     [HttpPost("champion/getmatchlist")]
     public ActionResult<ResChampionArenaMatchList> ChampionArenaMatchList([FromBodyProtobuf] ReqChampionArenaMatchList req) =>
-        Run(s => s.Knockout());
+        Run(s => s.Knockout(req.Group));
 
     [HttpPost("champion/final")]
     [HttpPost("champion/getfinal")]
