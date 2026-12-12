@@ -1086,20 +1086,20 @@ if (restarting)
         var announced = await Post<ResGetChampionArena>(human, "arena/champion/get", new ReqGetChampionArena());
         Check(announced.Schedule.ScheduleType == ChampionArenaScheduleType.LeagueResult, "expected group results");
         var savedCup = JsonConvert.SerializeObject(Active());
-        async Task<ResGetChampionArenaGroupResultList> ResultsFor(int group) =>
+        async Task<ResGetChampionArenaGroupResultList> ResultsFor(int number) =>
             await Post<ResGetChampionArenaGroupResultList>(human, "arena/champion/groupresult",
-                new ReqGetChampionArenaGroupResultList { Group = group });
+                new ReqGetChampionArenaGroupResultList { Group = number });
         var mineResults = await ResultsFor(0);
         Check(mineResults.Equals(await ResultsFor(1)), "default result group");
-        foreach (int group in new[] { 1, 2, 5 })
+        foreach (int number in new[] { 1, 2, 5 })
         {
-            var standings = await ResultsFor(group);
-            var members = await OpenGroup(human, group);
+            var standings = await ResultsFor(number);
+            var members = await OpenGroup(human, number);
             Check(standings.User.Select(r => r.Rank).SequenceEqual([1, 2, 3, 4]) &&
                 standings.User.All(r => r.WinCount + r.LoseCount == 3 && r.GroupUser.Characters.Count == 5) &&
                 standings.User.Sum(r => r.WinCount) == 6 &&
                 standings.User.Select(r => r.GroupUser.UserWithLastSeasonRankCondition.User.Usn).ToHashSet()
-                    .SetEquals(members.GroupUsers.Select(p => p.UserWithLastSeasonRankCondition.User.Usn)), $"groupresult {group}");
+                    .SetEquals(members.GroupUsers.Select(p => p.UserWithLastSeasonRankCondition.User.Usn)), $"groupresult {number}");
         }
         var myGames = await Post<ResGetChampionArenaGroupReplay>(human,"arena/champion/groupreplay",new ReqGetChampionArenaGroupReplay());
         Check(myGames.Matches.Count == 3 && myGames.Matches.All(g => g.Replays.Count is >= 3 and <= 5) &&
