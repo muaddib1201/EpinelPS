@@ -774,6 +774,27 @@ if (restarting)
         Check(expected.Equals(restored) && restored.UniqueBadgeList.Count == 4 && next == player.LastBadgeSeq,
             "restart or retried unlocks reassigned sequences or restored the deleted notification");
     });
+    await Test("full login after clearing Arena 11 and 12 excludes the closed champion reminder and preserves the shop", async () =>
+    {
+        const ulong id = 7018;
+        var player = Player(id);
+        var stored = player.Arena!.UnlockBadgeReceipts!;
+        var special = stored.Single(b => b.Location == "12" && !b.Unique);
+        await Post<ResDeleteBadge>(id, "badge/delete", new ReqDeleteBadge { BadgeSeqList = { special.Seq } });
+        var stateBefore = JsonConvert.SerializeObject(player);
+        var login = new ReqSyncBadge { LastBadgeSeq = -1, LastUniqueBadgeSeq = -1 };
+        var reply = await Post<ResSyncBadge>(id, "badge/sync", login);
+        var visible = reply.BadgeList.Where(b => b.BadgeContent == BadgeContents.ContentsOpen).ToArray();
+        Check(visible.Length == 1 && visible[0].Location == "10" && reply.BadgeList.Any(b => b.BadgeContent == BadgeContents.NikkeNew),
+            "full sync must only hide the inaccessible champion unlock, preserving shop and non-Arena badges");
+        Check(reply.UniqueBadgeList.Count == 4 && reply.UniqueBadgeList.Any(b => b.Location == "13") &&
+            JsonConvert.SerializeObject(player) == stateBefore, "suppression must preserve unlock history and receipts");
+        var retry = ArenaBadgeRequest();
+        var champion = retry.NewClientBadgeList.Single(b => b.Location == "13");
+        var ack = await Post<ResSyncBadge>(id, "badge/sync", new ReqSyncBadge { NewClientBadgeList = { champion } });
+        Check(ack.BadgeList.Any(b => b.Location == "13" && b.Seq == stored.Single(x => !x.Unique && x.Location == "13").Seq),
+            "a pending client upload still needs its original acknowledgement");
+    });
     await Test("recorded arena overview visits survive a server restart", async () =>
     {
         Check(Player(7020).Arena!.OverviewEnteredUtc is { } saved && saved > DateTime.UnixEpoch &&

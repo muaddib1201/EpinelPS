@@ -1,4 +1,5 @@
-﻿using EpinelPS.Database;
+﻿using EpinelPS.LobbyServer.Arena;
+using EpinelPS.Database;
 using EpinelPS.Utils;
 using Google.Protobuf;
 
@@ -54,6 +55,16 @@ internal static class ArenaUnlockBadges
             foreach (var badge in receipts)
             {
                 if (badge.Deleted || badge.Seq <= (badge.Unique ? req.LastUniqueBadgeSeq : req.LastBadgeSeq)) continue;
+                // An upload still needs its sequence. On subsequent full syncs a banned
+                // tournament cannot be opened to dismiss its ordinary unlock reminder.
+                // Keep the unique history and saved receipt intact for a future reopening.
+                if (!badge.Unique && badge.Location == "13" &&
+                    !candidates.Any(b => !b.Unique && b.Location == badge.Location) &&
+                    ChampionArenaAvailability.Entry().IsBan)
+                {
+                    Logging.WriteLine($"[ArenaBadgeWithheld] withheld banned Champion Arena unlock seq={badge.Seq}", LogType.Debug);
+                    continue;
+                }
                 var guid = ByteString.CopyFrom(badge.GuidBytes);
                 if (badge.Unique)
                     response.UniqueBadgeList.Add(new NetUniqueBadge { Seq = badge.Seq, BadgeGuid = guid,
