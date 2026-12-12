@@ -234,6 +234,8 @@ savedState.LastFinishResponse = legacy.ToByteString().ToBase64();
 var points = savedState.TotalScore;
 Assert((await Finish(lastRun)).Equals(savedResult), "A legacy cached result must also have a valid scene on retry");
 ReloadSave();
+Assert(user.MpdDatas[83601].LastFinishResponse == savedResult.ToByteString().ToBase64(),
+    "The repaired reply must be cached for subsequent retries");
 var replayed = await Enter();
 Assert(replayed.CutsceneDataList.Equals(full.CutsceneDataList) && replayed.UserScore == 22003 &&
     user.MpdDatas[83601].TotalPlayCount == plays + 3 && user.MpdDatas[83601].TotalScore == points &&

@@ -152,6 +152,29 @@ internal static class MpdService
         return MpdGrade.C;
     }
 
+    private static int ResultCutscene(MpdData state, int characterId, bool unlockNext)
+    {
+        var condition = ConditionFor(characterId);
+        var scenes = Tables.EventMPDCutsceneTable.Values
+            .Where(c => c.ConditionType == condition && c.Id > 0)
+            .OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();
+        if (unlockNext)
+        {
+            int next = scenes.FindIndex(c => !state.Cutscenes.ContainsKey(c.Id));
+            if (next >= 0 && state.CharacterPlayCounts[characterId] > next)
+            {
+                int id = scenes[next].Id;
+                state.Cutscenes[id] = true;
+                return id;
+            }
+        }
+
+        // GameOver always looks up a scene, even on repeats. Reuse this cart's last
+        // unlocked scene without changing the player's read/unread flags.
+        return scenes.LastOrDefault(c => state.Cutscenes.ContainsKey(c.Id))?.Id
+            ?? throw new BadHttpRequestException("No result scene for this Mecha Patrol Drift cart", 400);
+    }
+
     internal static ResFinishMpd Finish(User user, MpdData state, EventMPDManagerRecord_Raw manager, ReqFinishMpd req, DateTime nowUtc)
     {
         Require(Tables.EventMPDCharacterTable.TryGetValue(req.CharacterId, out var character), "Unknown Mecha Patrol Drift cart");
@@ -162,7 +185,16 @@ internal static class MpdService
         // A resend of the result that was just settled gets the same answer and pays nothing.
         string signature = GameDay(nowUtc).ToString(CultureInfo.InvariantCulture) + ":" + req.ToByteString().ToBase64();
         if (signature == state.LastFinishSignature && state.LastFinishResponse != null)
-            return ResFinishMpd.Parser.ParseFrom(ByteString.FromBase64(state.LastFinishResponse));
+        {
+            var cached = ResFinishMpd.Parser.ParseFrom(ByteString.FromBase64(state.LastFinishResponse));
+            // Old saves can have a successful settlement with no scene. Never settle it again.
+            if (cached.CutsceneId == 0)
+            {
+                cached.CutsceneId = ResultCutscene(state, req.CharacterId, unlockNext: false);
+                state.LastFinishResponse = cached.ToByteString().ToBase64();
+            }
+            return cached;
+        }
 
         state.TotalPlayCount++;
         state.CharacterPlayCounts[req.CharacterId] = state.CharacterPlayCounts.GetValueOrDefault(req.CharacterId) + 1;
@@ -191,19 +223,7 @@ internal static class MpdService
         response.IsDailyRewarded = state.DailyRewarded;
         response.DailyRewardProgress = state.DailyProgress;
 
-        // The cart's story cutscenes open one per play with that cart, in table order.
-        if (ConditionFor(req.CharacterId) is { } condition)
-        {
-            var cutscenes = Tables.EventMPDCutsceneTable.Values.Where(c => c.ConditionType == condition)
-                .OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();
-            var next = cutscenes.FirstOrDefault(c => !state.Cutscenes.ContainsKey(c.Id));
-            int plays = state.CharacterPlayCounts[req.CharacterId];
-            if (next != null && plays > cutscenes.IndexOf(next))
-            {
-                state.Cutscenes[next.Id] = true;
-                response.CutsceneId = next.Id;
-            }
-        }
+        response.CutsceneId = ResultCutscene(state, req.CharacterId, unlockNext: true);
 
         state.LastFinishSignature = signature;
         state.LastFinishResponse = response.ToByteString().ToBase64();
