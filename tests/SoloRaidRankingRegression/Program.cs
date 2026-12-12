@@ -29,9 +29,12 @@ if (args.Contains("--probe-live-readonly"))
     var live = JObject.Parse(File.ReadAllText(Path.Combine(liveRoot, "Server and Server selector/db.json")));
     ulong id = (ulong)live["Users"]![0]!["ID"]!;
     byte[] key = Convert.FromBase64String((string)live["LauncherTokenKey"]!);
-    using var handler = new HttpClientHandler { UseProxy = false,
+    var deployedConfig = JsonConvert.DeserializeObject<GameConfigRoot>(File.ReadAllText(Path.Combine(liveRoot, "Server and Server selector/gameconfig.json")))!;
+    var address = GameConfig.ParseListenAddress(deployedConfig.ListenAddress);
+    Check(System.Net.IPAddress.IsLoopback(address), "Live probe needs a local-only listener");
+    using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false,
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
-    using var client = new HttpClient(handler) { BaseAddress = new Uri("https://127.0.0.1/v1/"), Timeout = TimeSpan.FromSeconds(20) };
+    using var client = new HttpClient(handler) { BaseAddress = new Uri($"https://{address}/v1/"), Timeout = TimeSpan.FromSeconds(20) };
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(id, key));
     using var body = new ByteArrayContent(new ReqGetSoloRaidRanking().ToByteArray());
     body.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream+protobuf");
@@ -43,7 +46,6 @@ if (args.Contains("--probe-live-readonly"))
         "live ranking reply still lacks the personal profile");
     Check(ranking.TotalUserCount == ranking.Rankings.Count && ranking.Rankings.All(r => r.Ranking > 0 && r.Damage > 0 && r.User != null),
         "live participant count or ranked profiles invalid");
-    var deployedConfig = JsonConvert.DeserializeObject<GameConfigRoot>(File.ReadAllText(Path.Combine(liveRoot, "Server and Server selector/gameconfig.json")))!;
     // Read only static data/cache in this probe process; do not initialize JsonDb or a live player database.
     typeof(GameConfig).GetField("_root", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, deployedConfig);
     string liveCache = Path.Combine(liveRoot, "Server and Server selector/cache");
@@ -444,6 +446,46 @@ else
         }));
         await Task.WhenAll(readings.Append(Task.Run(async () => { for (int i = 0; i < 5; i++) await Damage(self, 200); })));
         Check(NetScore((await Ranking(self)).User.Damage) == 1_000, "final completed result missing");
+    });
+    await Test("Nostalgia preserves boss skills and settles normal, practice and five-team challenge separately", async () =>
+    {
+        var savedId = raidId;
+        var config = GameConfig.Root;
+        try
+        {
+            raidId = 1000045;
+            SetSeason(DateTimeOffset.UtcNow.AddDays(-3), DateTimeOffset.UtcNow.AddDays(1));
+            Reset();
+            var user = Player(self);
+            var stages = data.SoloRaidPresetTable.Values.Where(p => p.PresetGroupId == 10044).OrderBy(p => p.WaveOrder).ToArray();
+            await Rejected<ResOpenSoloRaidTrial>("/soloraid/trial/open", new ReqOpenSoloRaidTrial { RaidLevel = 1 });
+            await Rejected<ResFastBattleSoloRaid>("/soloraid/fastbattle", new ReqFastBattleSoloRaid { RaidId = raidId, RaidLevel = 7, ClearCount = 1 });
+            foreach (var stage in stages.Take(7))
+            {
+                int level = stage.WaveOrder;
+                var boss = data.MonsterTable[data.WaveIntercept001Table[stage.Wave].TargetList![0]];
+                var skills = boss.SkillData;
+                if (level is 4 or 7) user.SoloRaidData[raidId].LastDateDay = 0;
+                SoloRaidHelper.OpenSoloRaid(user, raidId, level);
+                Check(ReferenceEquals(skills, boss.SkillData), "opening a raid rewrote the shared boss");
+                var clear = SoloRaidHelper.SetDamage(user, level, long.MaxValue, stage.Wave, new());
+                Check(clear.levelData.IsClear && clear.rewardId == stage.RewardId && clear.FirstRewardId == stage.FirstClearRewardId,
+                    $"stage {level} incorrectly settled");
+            }
+            SoloRaidHelper.OpenSoloRaid(user, raidId, 7);
+            Check(SoloRaidHelper.SetDamage(user, 7, long.MaxValue, 0, new()).FirstRewardId == 0, "duplicated first clear");
+            SoloRaidHelper.OpenSoloRaid(user, raidId, 8, SoloRaidType.Practice);
+            for (int i = 0; i < 5; i++)
+                SoloRaidHelper.SetDamage(user, 8, 999, stages[7].Wave, new(), SoloRaidType.Practice);
+            Check(SoloRaidHelper.GetUserSoloRaidInfo(user).TrialDamage == 0, "practice posted a score");
+            await Open(self);
+            Check(SoloRaidHelper.GetUserSoloRaidInfo(user).TrialCount == 1, "first challenge entry not visible");
+            for (int i = 0; i < 5; i++) await Damage(self, 100);
+            var info = SoloRaidHelper.GetUserSoloRaidInfo(user);
+            Check(info.LastClearLevel == 7 && info.TrialDamage == NormalBase(raidId) + 500 &&
+                info.TrialDamage == (await Ranking(self)).User.Damage, "Nostalgia result mismatch");
+        }
+        finally { raidId = savedId; configField.SetValue(null, config); }
     });
     await Test("default season has the official fixed deadline and retains it after config reload", async () =>
     {

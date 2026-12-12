@@ -2,15 +2,11 @@ using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.Utils;
 using Google.Protobuf.Collections;
-using log4net;
-using Newtonsoft.Json;
 
 namespace EpinelPS.LobbyServer.Soloraid;
 
 public class SoloRaidHelper
 {
-    private static readonly ILog log = LogManager.GetLogger(typeof(SoloRaidHelper));
-
     /// <summary>
     /// Open a solo raid
     /// </summary>
@@ -24,24 +20,10 @@ public class SoloRaidHelper
         int activeRaid = RequirePlayable(raidId);
         if (raidId == 0) raidId = activeRaid;
 
-        // Check if the raid manager exists, if not, exit
-        if (!GameData.Instance.SoloRaidManagerTable.TryGetValue(raidId, out var manager)) return 0;
-        log.Debug($"Fond SoloRaidManager: RaidId: {raidId}, SoloRaidManager: {JsonConvert.SerializeObject(manager)}");
-
-        // Get the preset for the raid level
-        var preset = GameData.Instance.SoloRaidPresetTable.Values.FirstOrDefault(r =>
-            r.PresetGroupId == manager.MonsterPreset && r.WaveOrder == raidLevel);
-        if (preset is null) return 0; // If the preset is null, exit
-        log.Debug($"Fond SoloRaidPreset: PresetGroupId: {manager.MonsterPreset}, WaveOrder: {raidLevel}, SoloRaidPreset: {JsonConvert.SerializeObject(preset)}");
-
-        var statEnhanceId = GetStatEnhanceIdByWave(preset.Wave); // Get the stat enhance id for the wave
-        if (statEnhanceId == 0) return 0; // If the stat enhance id is 0, exit
-
-        // Get the stat enhance data for the raid level
-        var statEnhance = GameData.Instance.MonsterStatEnhanceTable.Values.Where(m => m.Lv == preset.MonsterStageLv && m.GroupId == statEnhanceId);
-        log.Debug($"Fond MonsterStatEnhance: Lv: {preset.MonsterStageLv}, GroupId: {statEnhanceId}, MonsterStatEnhance: {JsonConvert.SerializeObject(statEnhance)}");
-
-        var levelHp = statEnhance.Sum(m => m.LevelHp); // Monster level hp = statEnhance.Sum(m => m.LevelHp)
+        var preset = RequirePreset(raidId, raidLevel, type);
+        // Use the same HP source as the leaderboard without modifying shared monster skill data.
+        decimal hp = GameData.Instance.GetSoloRaidBossHp(preset);
+        if (hp <= 0 || hp > long.MaxValue) throw new SoloRaidPeriodException();
 
         var raid = GetSoloRaidData(user, raidId, isAdd: true);
         switch (type)
@@ -68,7 +50,7 @@ public class SoloRaidHelper
         level = new SoloRaidLevelData
         {
             RaidLevel = raidLevel,
-            Hp = levelHp,
+            Hp = (long)hp,
             Type = type,
             Status = SoloRaidStatus.Alive,
             IsClear = false,
@@ -167,8 +149,6 @@ public class SoloRaidHelper
 
         var openLevelData = raidData.SoloRaidLevels.Where(r => r.IsOpen).OrderBy(x => x.RaidLevel).FirstOrDefault();
         if (openLevelData is not null) info.LastOpenRaid = new NetSoloRaid { Level = openLevelData.RaidLevel, Type = openLevelData.Type };
-
-        if (GetSoloRaidLevelData(raidData, 8, SoloRaidType.Trial) is null) return info;
 
         info.TrialCount = raidData.TrialCount;
         if (BestCompletedTrial(user, SoloRaidManagerTid) is { } best)
@@ -457,25 +437,19 @@ public class SoloRaidHelper
     {
         int activeRaid = RequirePlayable(raidId);
         if (raidId == 0) raidId = activeRaid;
-        var raidData = GetSoloRaidData(user, raidId, isAdd: true);
+        var preset = RequirePreset(raidId, raidLevel, SoloRaidType.Normal);
+        var raidData = GetSoloRaidData(user, raidId);
+        int limit = int.TryParse(GameData.Instance.GameSettings.GetValueOrDefault("SoloRaidEnterCount")?.Value, out int count)
+            ? count : 3;
+        if (raidData is null || clearCount <= 0 || clearCount > limit - raidData.RaidOpenCount ||
+            GetSoloRaidLevelData(raidData, raidLevel, SoloRaidType.Normal) is not { IsClear: true })
+            throw new SoloRaidPeriodException();
         raidData.RaidOpenCount += clearCount;
-        user.SoloRaidData[raidId] = raidData;
         response.PeriodResult = SoloRaidPeriodResult.Success;
-        if (GameData.Instance.SoloRaidManagerTable.TryGetValue(raidId, out var manager))
-        {
-            var presetData = GameData.Instance.SoloRaidPresetTable.Values.FirstOrDefault(r =>
-                r.PresetGroupId == manager.MonsterPreset && r.WaveOrder == raidLevel);
-            if (presetData is not null)
-            {
-                NetRewardData reward = new();
-                for (int i = 0; i < clearCount; i++)
-                {
-                    var newReward = RewardUtils.RegisterRewardsForUser(user, presetData.RewardId);
-                    reward.MergeFrom(newReward);
-                }
-                response.Reward = reward;
-            }
-        }
+        NetRewardData reward = new();
+        for (int i = 0; i < clearCount; i++)
+            reward.MergeFrom(RewardUtils.RegisterRewardsForUser(user, preset.RewardId));
+        response.Reward = reward;
         response.RaidOpenCount = raidData.RaidOpenCount;
 
         JsonDb.Save();
@@ -500,9 +474,8 @@ public class SoloRaidHelper
         if (!user.SoloRaidData.TryGetValue(raidId, out var savedRaid)) throw new SoloRaidPeriodException();
         var levelData = GetSoloRaidLevelData(savedRaid, raidLevel, type, isOpen: true);
         if (levelData is null) throw new SoloRaidPeriodException();
-        if (waveId != 0 && (!GameData.Instance.SoloRaidManagerTable.TryGetValue(raidId, out var manager) ||
-            !GameData.Instance.SoloRaidPresetTable.Values.Any(p => p.PresetGroupId == manager.MonsterPreset &&
-                p.WaveOrder == raidLevel && p.Wave == waveId))) throw new SoloRaidPeriodException();
+        var preset = RequirePreset(raidId, raidLevel, type);
+        if (waveId != 0 && waveId != preset.Wave) throw new SoloRaidPeriodException();
         var raidData = GetSoloRaidData(user, raidId, isAdd: false)!;
         var oldLevel = GetSoloRaidLevelData(raidData, raidLevel, type, isOpen: false);
 
@@ -530,14 +503,8 @@ public class SoloRaidHelper
             levelData.Status = SoloRaidStatus.Kill;
             if (type == SoloRaidType.Normal)
             {
-                var presetData = GameData.Instance.SoloRaidPresetTable.Values.FirstOrDefault(r =>
-                    r.Wave == waveId && r.WaveOrder == raidLevel);
-                if (presetData is not null)
-                {
-                    bool isFirstClear = oldLevel is null;
-                    rewardId = presetData.RewardId;
-                    FirstRewardId = !isFirstClear ? 0 : presetData.FirstClearRewardId;
-                }
+                rewardId = preset.RewardId;
+                FirstRewardId = oldLevel is null ? preset.FirstClearRewardId : 0;
             }
 
             levelData.IsClear = true;
@@ -676,19 +643,16 @@ public class SoloRaidHelper
         return season!.RaidId;
     }
 
-    private static int GetStatEnhanceIdByWave(int wave)
+    private static SoloRaidPresetRecord RequirePreset(int raidId, int level, SoloRaidType type)
     {
-        // Get the intercept data for the wave, if not found, return 0
-        if (!GameData.Instance.WaveIntercept001Table.TryGetValue(wave, out var intercept)) return 0;
-        log.Debug($"Fond WaveIntercept001: Wave: {wave}, WaveIntercept: {JsonConvert.SerializeObject(intercept)}");
-        if (intercept.TargetList!.Count == 0) return 0;
-
-        var monsterId = intercept.TargetList[0]; // monsterId is the first element of the TargetList
-        // Get the monster data for the monsterId, if not found, return 0
-        if (!GameData.Instance.MonsterTable.TryGetValue(monsterId, out var monster)) return 0;
-        monster.SkillData = [];
-        log.Debug($"Fond Monster: MonsterId: {monsterId}, Monster: {JsonConvert.SerializeObject(monster)}");
-        return monster.StatenhanceId;
+        var data = GameData.Instance;
+        if (!data.SoloRaidManagerTable.TryGetValue(raidId, out var manager)) throw new SoloRaidPeriodException();
+        var preset = data.SoloRaidPresetTable.Values.FirstOrDefault(p =>
+            p.PresetGroupId == manager.MonsterPreset && p.WaveOrder == level);
+        if (preset is null || (type == SoloRaidType.Normal && preset.DifficultyType != DifficultyType.Common) ||
+            (type == SoloRaidType.Trial && preset.DifficultyType != DifficultyType.Trial))
+            throw new SoloRaidPeriodException();
+        return preset;
     }
 
     private static int? CurrentRaidId()

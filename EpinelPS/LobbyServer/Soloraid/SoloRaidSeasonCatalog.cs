@@ -176,7 +176,10 @@ public sealed class SoloRaidSeasonCatalog(Func<GameData> currentData, string cac
         for (int level = 1; level <= 8; level++)
         {
             var presets = data.SoloRaidPresetTable.Values.Where(p => p.PresetGroupId == group && p.WaveOrder == level).ToArray();
-            if (presets.Length != 1 || !data.WaveIntercept001Table.TryGetValue(presets[0].Wave, out var wave) ||
+            if (presets.Length != 1 ||
+                presets[0].DifficultyType != (level == 8 ? DifficultyType.Trial : DifficultyType.Common) ||
+                (level == 8 && presets[0].CharacterLv <= 0) ||
+                !data.WaveIntercept001Table.TryGetValue(presets[0].Wave, out var wave) ||
                 wave.TargetList is not { Count: > 0 }) return false;
             foreach (long id in wave.TargetList)
                 if (!data.MonsterTable.TryGetValue(id, out var monster) || !data.MonsterStatEnhanceTable.Values.Any(s =>

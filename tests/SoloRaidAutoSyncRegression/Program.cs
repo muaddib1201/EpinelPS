@@ -16,7 +16,7 @@ typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPub
 await GameDataInitializer.InitializeGameData(new Progress<double>());
 var now = DateTimeOffset.Parse("2026-11-13T01:00:00Z");
 var current = new RemoteSoloRaidSeason(43, "승리의 여신", DateTimeOffset.Parse("2026-11-12T03:00:00Z"), DateTimeOffset.Parse("2026-11-18T20:00:00Z"));
-var december = new RemoteSoloRaidSeason(44, "December Boss", DateTimeOffset.Parse("2026-12-10T03:00:00Z"), DateTimeOffset.Parse("2026-12-16T20:00:00Z"));
+var december = new RemoteSoloRaidSeason(44, "Nostalgia", DateTimeOffset.Parse("2026-12-10T03:00:00Z"), DateTimeOffset.Parse("2026-12-16T20:00:00Z"));
 var futureStart = DateTimeOffset.UtcNow.AddMonths(1);
 var future = new RemoteSoloRaidSeason(FutureData.SeasonNumber, "Future Boss", futureStart, futureStart.AddDays(7));
 var fallback = new SoloRaidSeasonConfig();
@@ -48,6 +48,49 @@ await Test("invalid ambiguous and oversized source fails closed", () =>
     foreach (string html in new[] { "<html>maintenance</html>", Html(current).Replace("solo-43", "union-43"), Html(current) + Html(future),
         Html(current).Replace("2026-11-12T03:00:00.000Z", "2026-11-12T03:00:00"), new string('x', NikkeHubSoloRaidSource.MaxHtmlBytes + 1) })
         Throws(() => NikkeHubSoloRaidSource.ParseHtml(html));
+    return Task.CompletedTask;
+});
+await Test("planner liveSeason survives a split frame, season reference and unrelated archive", async () =>
+{
+    var (catalog, path) = CatalogWithPath();
+    catalog.Apply(current, now);
+    string html = Html(december, split: true, planner: true);
+    using var client = new HttpClient(new Reply(HttpStatusCode.OK, html));
+    Check(await catalog.RefreshAsync(client, december.StartAt), "planner update failed");
+    var restored = new SoloRaidSeasonCatalog(() => data, path);
+    Check(restored.LoadCache() && restored.Resolve(fallback, december.StartAt.AddTicks(-1))!.RaidId == 1000044 &&
+        restored.Resolve(fallback, december.StartAt)!.RaidId == 1000045, "wrong active season after restart");
+    SoloRaidSeasonSource.Bind(restored);
+    try
+    {
+        Check(SoloRaidHelper.GetPeriodResult(1000045, december.EndAt.AddTicks(-1)) == SoloRaidPeriodResult.Success &&
+              SoloRaidHelper.GetPeriodResult(1000045, december.EndAt) == SoloRaidPeriodResult.Failure &&
+              SoloRaidHelper.GetPeriodResult(1000044, december.StartAt) == SoloRaidPeriodResult.Failure, "wrong raid cutoff");
+    }
+    finally { SoloRaidSeasonSource.Bind(null); }
+    Throws(() => NikkeHubSoloRaidSource.ParseHtml(html + Html(current)));
+    Throws(() => NikkeHubSoloRaidSource.ParseHtml(html.Replace("liveSeason", "archiveOnly")));
+});
+await Test("Nostalgia requires seven normal stages and a level-400 timed challenge", () =>
+{
+    var stages = data.SoloRaidPresetTable.Values.Where(p => p.PresetGroupId == 10044).OrderBy(p => p.WaveOrder).ToArray();
+    Check(stages.Length == 8 && stages.All(p =>
+    {
+        var wave = data.WaveIntercept001Table[p.Wave];
+        var boss = data.MonsterTable[wave.TargetList![0]];
+        return wave.BattleTime == 180 && boss.MonsterModelId == 451004 &&
+            (p.WaveOrder == 8 ? p.CharacterLv == 400 && p.DifficultyType == DifficultyType.Trial :
+                p.DifficultyType == DifficultyType.Common && data.GetRewardTableEntry(p.FirstClearRewardId) != null &&
+                data.GetRewardTableEntry(p.RewardId) != null);
+    }), "season 44 fight or rewards mismatch");
+    var catalog = Catalog();
+    var trial = stages[^1];
+    try
+    {
+        trial.DifficultyType = DifficultyType.Common;
+        Check(!catalog.IsAvailable(1000045), "invalid challenge accepted");
+    }
+    finally { trial.DifficultyType = DifficultyType.Trial; }
     return Task.CompletedTask;
 });
 await Test("current season matches a complete local preset group", () =>
@@ -166,11 +209,20 @@ async Task Test(string name, Func<Task> action)
     try { await action(); passed++; Console.WriteLine("PASS " + name); } catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex.GetBaseException().Message); }
 }
 static bool UpdateNotice() => new LevelInfiniteControlller().GetNotices("test").notice_list.Any(n => n.content_list.Any(c => c.content.Contains("请先更新游戏数据")));
-static string Html(RemoteSoloRaidSeason season, bool split = false)
+static string Html(RemoteSoloRaidSeason season, bool split = false, bool planner = false)
 {
     var value = new JObject { ["season"] = new JObject { ["id"] = "solo-" + season.SeasonNo, ["kind"] = "solo", ["seasonNo"] = season.SeasonNo,
         ["startAt"] = season.StartAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"), ["endAt"] = season.EndAt.AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
         ["bosses"] = new JArray(new JObject { ["bossId"] = "boss", ["nameKo"] = season.BossName }) } };
+    if (planner)
+    {
+        var live = (JObject)value["season"]!;
+        var archived = (JObject)live.DeepClone();
+        archived["id"] = "solo-43";
+        archived["seasonNo"] = 43;
+        value = new JObject { ["props"] = new JObject { ["seasons"] = new JArray(archived), ["liveSeason"] = live },
+            ["season"] = "$1:props:liveSeason" };
+    }
     string model = "1:" + value.ToString(Formatting.None) + "\n";
     string Frame(string payload) => "<script>self.__next_f.push(" + JsonConvert.SerializeObject(new object[] { 1, payload }) + ")</script>";
     return split ? Frame(model[..80]) + Frame(model[80..]) : Frame(model);

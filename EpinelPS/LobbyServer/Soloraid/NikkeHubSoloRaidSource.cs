@@ -66,7 +66,10 @@ public static class NikkeHubSoloRaidSource
             {
                 using var reader = new JsonTextReader(new StringReader(value)) { MaxDepth = 128, DateParseHandling = DateParseHandling.None };
                 var model = JToken.Load(reader);
-                seasons.AddRange(model.SelectTokens("$..season").OfType<JObject>()
+                // The raid planner can reference another frame's liveSeason from "season".
+                // Only take explicit current objects, never the adjacent "seasons" archive.
+                seasons.AddRange(model.SelectTokens("$..liveSeason").Concat(model.SelectTokens("$..season"))
+                    .OfType<JObject>()
                     .Where(s => (string?)s["kind"] == "solo"));
             }
             catch (JsonException) { }
