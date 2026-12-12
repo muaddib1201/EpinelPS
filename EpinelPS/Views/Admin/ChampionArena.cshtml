@@ -40,7 +40,7 @@
                     var effect = Model.NeedsSync ? "按原赛程补齐到期的对阵和比赛。若已到决赛，将同时结算排名和成就奖励。" : step.Effect;
                     @if (!Model.NeedsSync && next != null)
                     {
-                        <p>下一节点　<b>@next.Round · @next.Label</b>　@Local(next.StartUtc)</p>
+                        <p>下一节点　<b>@next.Round · @next.Label</b>　原定 @Local(next.StartUtc)</p>
                     }
                     <details class="cup-action">
                         <summary>@action</summary>
@@ -49,11 +49,11 @@
                             <input type="hidden" name="current" value="@Model.Current" />
                             <input type="hidden" name="target" value="@target" />
                             <p>@effect</p>
-                            <p>操作立即生效，无法撤销。再次点击上方按钮可收起。</p>
+                            <p>确认后立即生效，不能撤销。</p>
                             <button type="submit">确认@(action)</button>
                         </form>
                     </details>
-                    <p>每次只处理一个节点。其余时间照常自动推进。</p>
+                    <p>@(Model.NeedsSync ? "只补算已到期的赛程，不提前进入下一阶段。" : "只提前下一节点，其余赛程仍按原时间推进。")</p>
                 }
                 else
                 {
@@ -112,7 +112,7 @@
                             </table>
                         }
                     </div>
-                    <p>每人同组对战 3 场。按胜场、净胜局和种子顺序排名，八强赛交叉配对。</p>
+                    <p>每位选手与同组对手各战 1 场。按胜场、净胜局和种子顺序排名，八强赛交叉配对。</p>
                 </section>
                 <section class="cup-panel">
                     <h2>淘汰赛对阵</h2>
@@ -128,7 +128,7 @@
                                         <div class="cup-pair">
                                             @if (duel == null)
                                             {
-                                                <span>@(size == 8 ? "等待小组赛结果" : $"第 {2*i-1}、{2*i} 场胜者")</span>
+                                                <span>@(size == 8 ? "等待小组赛结果" : $"{(size == 4 ? "八强" : "四强")}第 {2*i-1}、{2*i} 场胜者")</span>
                                             }
                                             else
                                             {
@@ -151,7 +151,7 @@
                 {
                     <section class="cup-panel">
                         <h2>对战明细</h2>
-                        <p>展开对阵查看各局战力、胜者和应援票数。</p>
+                        <p>展开对阵查看每局战力和胜者。淘汰赛还会显示应援票数。</p>
                         @foreach (var m in Model.Matches.OrderByDescending(m => m.Size switch { 0 => 0, 8 => 1, 4 => 2, _ => 3 }).ThenBy(m => m.Index))
                         {
                             var label = m.Size switch { 0 => $"第 {players[m.Red].Group} 组", 8 => "八强", 4 => "四强", _ => "决赛" };
@@ -216,6 +216,8 @@
 .cup-pair>span{color:var(--hint)}.cup-pair .cup-row+.cup-row{border-top:1px solid #4c4b60}
 .cup-match summary{display:grid;grid-template-columns:4em 1fr 4em 1fr;align-items:center;padding:12px 0;cursor:pointer;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .cup-match summary span:first-child{color:var(--hint);font-size:.8rem}.cup-match summary span:nth-child(2){text-align:right}
+.cup-match summary span:last-child::after{content:"＋";float:right;color:var(--hint)}
+.cup-match[open] summary span:last-child::after{content:"−"}
 .cup-match b{text-align:center}.cup-match[open]{padding-bottom:10px;background:#30303f}.cup-match p{text-align:center}
 @@media(max-width:991px){
 .cup-body,.cup-stage{grid-template-columns:minmax(0,1fr)}.cup-control{justify-self:stretch}.cup aside{order:2}

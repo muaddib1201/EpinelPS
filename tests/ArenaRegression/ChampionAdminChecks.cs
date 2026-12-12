@@ -113,6 +113,19 @@ internal static class ChampionAdminChecks
         await readEntry();
         Check(World().ChampionResults.Count == seasons + 1 && World().Championship?.EarlyStartsUtc == null,
             "manual times leaked into next season or repeat settlement");
+
+        // A new cup advances on the wall clock while the game is closed.
+        start = Cup().StartUtc;
+        clock.Now = new DateTimeOffset(start.AddHours(80));
+        var delayed = await Page(2);
+        Check(delayed.Contains("同步本阶段战况") && Cup().Matches.Count == 0, "dashboard must be read-only at a missed battle");
+        Check(await Step(2, 3) == 409 && await Step(2, 2) == 302 && await Step(2, 2) == 409, "stale sync or unintended advance");
+        Check(Cup().Matches.Count == 12 && Cup().Matches.All(m => m.Winner > 0) && Cup().EarlyStartsUtc == null,
+            "synchronizing a due battle must not change the next deadline or draw early");
+        var synced = await readEntry();
+        Check(synced.Schedule.ScheduleType == ChampionArenaScheduleType.LeagueBattle &&
+            synced.Schedule.Schedules.Single().OnlyOnce.EndAt == start.AddHours(96).Ticks, "natural clock after sync");
+        Console.WriteLine("PASS: read-only admin refresh and explicit catch-up process only due championship matches");
     }
 
     private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
