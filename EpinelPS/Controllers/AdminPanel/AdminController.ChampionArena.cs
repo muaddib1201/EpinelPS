@@ -1,0 +1,40 @@
+using EpinelPS.LobbyServer.Arena;
+using Microsoft.AspNetCore.Mvc;
+
+namespace EpinelPS.Controllers.AdminPanel;
+
+public partial class AdminController
+{
+    [HttpGet("ChampionArena"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult ChampionArena()
+    {
+        if (!CheckAuth(HttpContext)) return Redirect("/admin/");
+        return View(ArenaService.ChampionDashboard(ScheduleNowUtc));
+    }
+
+    [HttpPost("ChampionArena/Advance"), ValidateAntiForgeryToken]
+    public IActionResult AdvanceChampionArena([FromForm] long? season, [FromForm] int? current, [FromForm] int? target)
+    {
+        if (!CheckAuth(HttpContext)) return Unauthorized();
+        if (!ModelState.IsValid || season == null || current == null || target == null) return BadRequest();
+        try
+        {
+            if (!ArenaService.StepChampionship(ScheduleNowUtc, season.Value, current.Value, target.Value))
+            {
+                Response.StatusCode = StatusCodes.Status409Conflict;
+                ViewData["StepError"] = "赛程已变化或目标节点无效。本次操作未执行，请核对当前进度。";
+                return View("ChampionArena", ArenaService.ChampionDashboard(ScheduleNowUtc));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Champion arena step failed for season {Season} from {Current} to {Target}", season, current, target);
+            Response.StatusCode = StatusCodes.Status500InternalServerError;
+            ViewData["StepError"] = "未能保存赛程，已撤销本次操作。请检查服务端日志。";
+            return View("ChampionArena", ArenaService.ChampionDashboard(ScheduleNowUtc));
+        }
+        _logger.LogInformation("Champion arena season {Season} advanced from {Current} to {Target}", season, current, target);
+        TempData["ChampionNotice"] = current == target ? "已按当前时间补齐战况。" : "已推进一个节点。";
+        return RedirectToAction(nameof(ChampionArena));
+    }
+}

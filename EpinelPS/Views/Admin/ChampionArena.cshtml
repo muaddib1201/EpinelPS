@@ -1,0 +1,227 @@
+@model EpinelPS.Models.Admin.ChampionArenaPage
+@{
+    ViewData["Title"] = "冠军竞技场";
+    string Local(DateTime time) => time.AddHours(8).ToString("MM/dd HH:mm");
+}
+<section class="cup">
+    <header class="cup-row">
+        <h1>冠军竞技场</h1>
+        <a href="/admin/ChampionArena">刷新赛况</a>
+    </header>
+    @if (ViewData["StepError"] is string error)
+    {
+        <p class="cup-alert" role="alert">@error</p>
+    }
+    @if (TempData["ChampionNotice"] is string message)
+    {
+        <p class="cup-notice" role="status">@message 在游戏内重新进入冠军竞技场即可查看。</p>
+    }
+    @if (Model == null)
+    {
+        <p class="cup-panel">暂无进行中的赛季。请先在游戏中进入冠军竞技场，确认已有 8 名符合资格的选手。</p>
+    }
+    else
+    {
+        var players = Model.Players.ToDictionary(p => p.Id);
+        var expired = Model.NowUtc >= Model.EndUtc;
+        var next = Model.Schedule.ElementAtOrDefault(Model.Current + 1);
+        var crown = Model.Players.FirstOrDefault(p => p.Place == 1);
+        <div class="cup-stage">
+            <div>
+                <p>@Local(Model.StartUtc) 至 @Local(Model.EndUtc)（北京时间）</p>
+                <h2>@Model.Active.Round <strong>@(expired ? "已结束" : Model.Active.Label)</strong></h2>
+                <p>已完成 @Model.Played / 19 场 · @(Model.TeamCount) 局 @(Model.TeamCount / 2 + 1) 胜</p>
+            </div>
+            <div class="cup-control">
+                @if (Model.Target is int target)
+                {
+                    var step = Model.Schedule[target];
+                    var action = Model.NeedsSync ? "同步本阶段战况" : step.Action;
+                    var effect = Model.NeedsSync ? "按原赛程补齐到期的对阵和比赛。若已到决赛，将同时结算排名和成就奖励。" : step.Effect;
+                    @if (!Model.NeedsSync && next != null)
+                    {
+                        <p>下一节点　<b>@next.Round · @next.Label</b>　@Local(next.StartUtc)</p>
+                    }
+                    <details class="cup-action">
+                        <summary>@action</summary>
+                        <form method="post" asp-controller="Admin" asp-action="AdvanceChampionArena">
+                            <input type="hidden" name="season" value="@Model.StartUtc.Ticks" />
+                            <input type="hidden" name="current" value="@Model.Current" />
+                            <input type="hidden" name="target" value="@target" />
+                            <p>@effect</p>
+                            <p>操作立即生效，无法撤销。再次点击上方按钮可收起。</p>
+                            <button type="submit">确认@(action)</button>
+                        </form>
+                    </details>
+                    <p>每次只处理一个节点。其余时间照常自动推进。</p>
+                }
+                else
+                {
+                    <p>@(expired ? "赛季已到期，请在游戏内进入竞技场更新赛季。" : Model.NowUtc < Model.StartUtc ? "赛季尚未开始。" : "本届结果已公布，到期后按原赛程换季。")</p>
+                }
+            </div>
+        </div>
+        <div class="cup-body">
+            <aside class="cup-panel">
+                <div class="cup-row"><h2>赛程</h2><span>@(Model.Current + 1) / @Model.Schedule.Length</span></div>
+                @foreach (var round in Model.Schedule.GroupBy(s => s.Round))
+                {
+                    <h3>@round.Key</h3>
+                    @foreach (var item in round)
+                    {
+                        var active = item == Model.Active;
+                        <div class="cup-time" aria-current="@(active ? "step" : "false")">
+                            <span>@item.Label</span>
+                            @if (item.Early) { <small>提前</small> }
+                            <time>@Local(item.StartUtc)</time>
+                        </div>
+                    }
+                }
+                <p>各节点开始时间均为北京时间。</p>
+            </aside>
+            <div class="cup-results">
+                @if (crown != null)
+                {
+                    <section class="cup-panel">
+                        <h2>本届冠军　<strong>@crown.Name</strong></h2>
+                        <ol class="cup-ranks">
+                            @foreach (var p in Model.Players.OrderBy(p => p.Place))
+                            {
+                                <li>@p.Name</li>
+                            }
+                        </ol>
+                    </section>
+                }
+                <section class="cup-panel">
+                    <h2>小组循环赛</h2>
+                    <div class="cup-groups">
+                        @foreach (var group in Model.Players.GroupBy(p => p.Group))
+                        {
+                            <table>
+                                <caption>第 @group.Key 组</caption>
+                                <thead><tr><th>选手</th><th>场</th><th>胜</th><th>负</th></tr></thead>
+                                <tbody>
+                                    @foreach (var p in group)
+                                    {
+                                        <tr>
+                                            <th scope="row">@p.Name <small>@(p.Npc ? "NPC" : "玩家")</small></th>
+                                            <td>@(p.Wins + p.Losses)</td><td>@p.Wins</td><td>@p.Losses</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    </div>
+                    <p>每人同组对战 3 场。按胜场、净胜局和种子顺序排名，八强赛交叉配对。</p>
+                </section>
+                <section class="cup-panel">
+                    <h2>淘汰赛对阵</h2>
+                    <div class="cup-draw">
+                        @foreach (var (size, label) in new[] { (8, "八强赛"), (4, "四强赛"), (2, "决赛") })
+                        {
+                            <section>
+                                <h3>@label</h3>
+                                <div>
+                                    @for (int i = 1; i <= size / 2; i++)
+                                    {
+                                        var duel = Model.Matches.FirstOrDefault(m => m.Size == size && m.Index == i);
+                                        <div class="cup-pair">
+                                            @if (duel == null)
+                                            {
+                                                <span>@(size == 8 ? "等待小组赛结果" : $"第 {2*i-1}、{2*i} 场胜者")</span>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var side in new[] { duel.Red, duel.Blue })
+                                                {
+                                                    <div class="cup-row @(duel.Winner == side ? "cup-won" : "")">
+                                                        <span>@players[side].Name</span>
+                                                        <b>@(duel.Winner == 0 ? "–" : (side == duel.Red ? duel.RedWins : duel.BlueWins).ToString())</b>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </section>
+                        }
+                    </div>
+                </section>
+                @if (Model.Matches.Length > 0)
+                {
+                    <section class="cup-panel">
+                        <h2>对战明细</h2>
+                        <p>展开对阵查看各局战力、胜者和应援票数。</p>
+                        @foreach (var m in Model.Matches.OrderByDescending(m => m.Size switch { 0 => 0, 8 => 1, 4 => 2, _ => 3 }).ThenBy(m => m.Index))
+                        {
+                            var label = m.Size switch { 0 => $"第 {players[m.Red].Group} 组", 8 => "八强", 4 => "四强", _ => "决赛" };
+                            <details class="cup-match">
+                                <summary>
+                                    <span>@label</span>
+                                    <span class="@(m.Winner == m.Red ? "cup-won" : "")">@players[m.Red].Name</span>
+                                    <b>@(m.Winner == 0 ? "待赛" : $"{m.RedWins} : {m.BlueWins}")</b>
+                                    <span class="@(m.Winner == m.Blue ? "cup-won" : "")">@players[m.Blue].Name</span>
+                                </summary>
+                                @if (m.Size > 0)
+                                {
+                                    <p>应援　@players[m.Red].Name @m.RedCheers 票　@players[m.Blue].Name @m.BlueCheers 票</p>
+                                }
+                                @foreach (var r in m.Rounds)
+                                {
+                                    <p>第 @r.Round 局　@r.RedPower.ToString("N0") 对 @r.BluePower.ToString("N0")　<b>@players[r.Winner].Name 胜</b></p>
+                                }
+                            </details>
+                        }
+                    </section>
+                }
+            </div>
+        </div>
+    }
+</section>
+<style>
+.cup{--line:#424254;--hint:#c1c1d1;--glow:#d4bfff;--mint:#84e8c3;--gold:#ffdb84;color:#f8f8ff;font:15px/1.55 "Noto Sans SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;padding:12px 0}
+.cup :is(h1,h2,h3,p){letter-spacing:normal;margin:0;line-height:1.5}
+.cup h1{font-size:1.5rem}.cup h2{font-size:1.14rem}.cup h3,.cup caption{font-size:1rem;font-weight:700;color:var(--glow);margin-top:14px}
+.cup p,.cup small,.cup time,.cup aside span{color:var(--hint);font-size:.875rem}
+.cup p{margin-top:8px}.cup small{font-size:.75rem;font-weight:400}.cup b{color:#fff}
+.cup a{color:var(--glow);text-decoration:underline;text-underline-offset:4px}
+.cup-row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.cup-stage,.cup-body,.cup-groups,.cup-draw,.cup-results{display:grid;gap:18px;align-items:start}
+.cup-stage{grid-template-columns:1fr 1fr;align-items:center;padding:20px 26px;margin:18px 0;border-radius:10px;background:linear-gradient(110deg,#413364,#25213d 62%);border-left:5px solid var(--glow)}
+.cup-stage h2{font-size:clamp(1.35rem,2.5vw,2rem);margin:6px 0}.cup-stage strong{color:var(--glow)}
+.cup-stage p{color:#e2dff0}.cup-control{justify-self:end;min-width:min(100%,340px)}
+.cup-action summary,.cup button{border-radius:6px;cursor:pointer;padding:10px 14px;text-align:center;color:#22183d;background:var(--glow);font-weight:700;margin-top:10px}
+.cup button{width:100%;border:0;background:var(--gold)}
+.cup :is(a,button,summary):focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+.cup form{padding:5px 14px 14px;background:#171527;border-radius:6px}
+.cup-body{grid-template-columns: minmax(260px,24%) minmax(0,1fr)}
+.cup-panel{background:#24242f;border:1px solid var(--line);padding:18px;border-radius:10px;min-width:0}
+.cup-time{display:flex;align-items:center;gap:6px;padding:5px 7px;border-left:2px solid var(--line)}
+.cup-time time{margin-left:auto;font-family:"Exo 2",sans-serif}
+.cup-time[aria-current=step]{border-color:var(--glow);background:#443761;font-weight:700}
+.cup-time[aria-current=step] :is(span,time){color:#fff}
+.cup .cup-time small{color:var(--gold)}
+.cup-groups{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.cup table{width:100%;border-collapse:collapse;color:inherit}
+.cup caption{caption-side:top;text-align:left;padding:10px 0}
+.cup :is(th,td){padding:8px 4px;text-align:right;border-bottom:1px solid var(--line)}
+.cup th:first-child{text-align:left;overflow-wrap:anywhere}
+.cup thead th{color:var(--hint);font-size:.85rem;font-weight:400}
+.cup td{width:12%}.cup td:nth-child(3),.cup .cup-won,.cup .cup-won b,.cup .cup-notice{color:var(--mint)}
+.cup .cup-alert{color:#ffbcbc}.cup .cup-panel strong,.cup-ranks li:first-child{color:var(--gold)}
+.cup-ranks{columns:2;padding-left:22px;margin:10px 0 0;overflow-wrap:anywhere}
+.cup-draw{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.cup-draw section>div{display:flex;flex-direction:column;justify-content:space-around;min-height:288px}
+.cup-pair{padding:8px 10px;font-size:.87rem;background:#30303f;border-left:2px solid #9281bb;overflow-wrap:anywhere}
+.cup-pair>span{color:var(--hint)}.cup-pair .cup-row+.cup-row{border-top:1px solid #4c4b60}
+.cup-match summary{display:grid;grid-template-columns:4em 1fr 4em 1fr;align-items:center;padding:12px 0;cursor:pointer;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.cup-match summary span:first-child{color:var(--hint);font-size:.8rem}.cup-match summary span:nth-child(2){text-align:right}
+.cup-match b{text-align:center}.cup-match[open]{padding-bottom:10px;background:#30303f}.cup-match p{text-align:center}
+@@media(max-width:991px){
+.cup-body,.cup-stage{grid-template-columns:minmax(0,1fr)}.cup-control{justify-self:stretch}.cup aside{order:2}
+}
+@@media(max-width:760px){
+.cup-groups,.cup-draw{grid-template-columns:minmax(0,1fr);gap:8px}.cup-panel,.cup-stage{padding:14px}
+.cup-draw section>div{gap:6px;min-height:0}.cup-match summary{font-size:.83rem}.cup-results{grid-template-columns:minmax(0,1fr)}
+}
+</style>

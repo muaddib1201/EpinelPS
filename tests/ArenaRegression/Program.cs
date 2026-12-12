@@ -12,6 +12,7 @@ using EpinelPS.Services;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -127,7 +128,8 @@ builder.WebHost.ConfigureKestrel(k => { k.Listen(IPAddress.Loopback, 0); k.Allow
 builder.Services.AddSingleton<TimeProvider>(clock);
 builder.Services.AddHttpContextAccessor(); builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddDbContext<GameContext>(o => o.UseSqlite(conn));
-builder.Services.AddControllers(o => o.OutputFormatters.Insert(0, new ProtobufOutputFormatter())).AddApplicationPart(typeof(User).Assembly);
+builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+builder.Services.AddControllersWithViews(o => o.OutputFormatters.Insert(0, new ProtobufOutputFormatter())).AddApplicationPart(typeof(User).Assembly);
 await using var app = builder.Build();
 app.Use(async (ctx, next) =>
 {
@@ -1147,6 +1149,10 @@ if (restarting)
             && Active().LeagueLockedUtc == null,
             "season did not roll over or settled twice");
     });
+    await Test("admin steps through all 17 champion phases with client, replay, rollback and rollover checks", () =>
+        ChampionAdminChecks.Run(client.BaseAddress!, State, clock, save,
+            () => stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!),
+            () => Post<ResGetChampionArena>(7018, "arena/champion/get", new ReqGetChampionArena())));
 }
 Console.WriteLine($"Arena: {passed} PASS, {failed} FAIL");
 return failed == 0 ? 0 : 1;

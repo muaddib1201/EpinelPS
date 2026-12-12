@@ -24,8 +24,8 @@ internal sealed partial class ArenaService
     private static DateTime At(ChampionSeason cup, int hour)
     {
         var scheduled = cup.StartUtc.AddTicks((cup.EndUtc - cup.StartUtc).Ticks * hour / 336);
-        return hour == 72 && cup.LeagueLockedUtc is { } locked && locked >= cup.StartUtc && locked < scheduled
-            ? locked : scheduled;
+        DateTime? early = hour == 72 ? cup.LeagueLockedUtc : cup.EarlyStartsUtc?.GetValueOrDefault(hour);
+        return early is { } start && start >= cup.StartUtc && start < scheduled ? start : scheduled;
     }
     private static (PhaseType Type, DateTime Start, DateTime End, int Index) Phase(ChampionSeason cup, DateTime utc)
     {
@@ -122,12 +122,12 @@ internal sealed partial class ArenaService
             .ThenByDescending(p => c.Matches.Where(m => m.Size == 0 && (m.Red == p.Id || m.Blue == p.Id))
                 .Sum(m => m.Rounds.Sum(r => r.Winner == p.Id ? 1 : -1))).ThenBy(p => p.Seed);
 
-    private IEnumerable<ArenaChampionTotalRankRecord> Milestones(long id)
+    private static IEnumerable<ArenaChampionTotalRankRecord> Milestones(ArenaWorld world, long id)
     {
         var data = GameData.Instance;
         return data.ChampionRanks.Values.Where(r => r.ConditionValue > 0 && (int)r.ConditionType > 0 &&
             data.RewardDataRecords.TryGetValue(r.RewardId, out var reward) && reward.Rewards.Any(x => x.RewardType != RewardType.None) &&
-            World.ChampionResults.Count(s => s.Standings.Any(p => p.Id == id && p.Condition >= (int)r.ConditionType)) >= r.ConditionValue);
+            world.ChampionResults.Count(s => s.Standings.Any(p => p.Id == id && p.Condition >= (int)r.ConditionType)) >= r.ConditionValue);
     }
 
     private static void PlayLeague(ChampionSeason c)
@@ -139,9 +139,9 @@ internal sealed partial class ArenaService
         foreach (var m in c.Matches.Where(m => m.Size == 0)) Play(c, m);
     }
 
-    private void AdvanceChampionship(DateTime utc)
+    private static void AdvanceChampionship(ArenaWorld world, DateTime utc)
     {
-        if (World.Championship is not { Settled: false } c || utc < At(c, 78)) return;
+        if (world.Championship is not { Settled: false } c || utc < At(c, 78)) return;
         PlayLeague(c);
         if (utc < At(c, 96)) return;
         if (!c.Matches.Any(m => m.Size == 8))
@@ -166,13 +166,13 @@ internal sealed partial class ArenaService
             c.Matches.Any(m => m.Size == 4 && (m.Red == id || m.Blue == id)) ? 6 : 5;
         var rankings = c.Players.OrderByDescending(p => Finish(p.Id)).ThenByDescending(p => LeagueWins(c, p.Id))
             .ThenBy(p => p.Seed).Select((p,i) => new ChampionFinish(p.Id, i+1, Finish(p.Id), p.Profile)).ToList();
-        World.ChampionResults.Add(new(c.StartUtc, At(c,312), rankings));
+        world.ChampionResults.Add(new(c.StartUtc, At(c,312), rankings));
         c.Settled = true;
         foreach (var rank in rankings)
         {
             var owner = JsonDb.GetUser((ulong)rank.Id);
             if (owner == null || owner.ManagedNpc != null) continue;
-            foreach (var reward in Milestones(rank.Id))
+            foreach (var reward in Milestones(world, rank.Id))
             {
                 if (!owner.Arena!.ChampionMilestones.Add(reward.Id)) continue;
                 RankMail(owner, reward.RewardId, "冠军竞技场 · 赛季成就", rank.Place, At(c,312));

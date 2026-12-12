@@ -7,6 +7,9 @@ public sealed class ChampionSeason
     public DateTime EndUtc { get; set; }
     // Optional per-season early cutoff. The league start and all later stages keep their original times.
     public DateTime? LeagueLockedUtc { get; set; }
+    // Keyed by the original schedule hour, without moving the season or any later deadline.
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public Dictionary<int, DateTime>? EarlyStartsUtc { get; set; }
     // Read-only exhibition pool, never included in the playoff draw or reward calculations.
     public List<ChampionSeed>? ExhibitionPlayers { get; set; }
     public int Level { get; set; }

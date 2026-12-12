@@ -28,15 +28,21 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
         return boundary > at ? boundary : boundary.AddDays(1);
     }
 
-    internal T Execute<T>(Func<T> action)
+    internal T Execute<T>(Func<T> action) => ArenaTransaction(() =>
+    {
+        now = new[] { DateTime.SpecifyKind(now, DateTimeKind.Utc), JsonDb.Instance.Arena?.LastUtc ?? DateTime.MinValue }.Max();
+        Advance();
+        return action();
+    });
+
+    // The caller holds SaveLock. Admin steps use the same rollback without advancing other arenas.
+    private static T ArenaTransaction<T>(Func<T> action)
     {
         var core = JsonDb.Instance;
         string before = JsonConvert.SerializeObject(core);
         var backup = JsonConvert.DeserializeObject<CoreInfo>(before)!;
         try
         {
-            now = new[] { DateTime.SpecifyKind(now, DateTimeKind.Utc), core.Arena?.LastUtc ?? DateTime.MinValue }.Max();
-            Advance();
             T response = action();
             if (before != JsonConvert.SerializeObject(core)) JsonDb.Save();
             return response;
@@ -70,7 +76,7 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
                 // Qualify before resetting the special points table.
                 if (World.Championship != null)
                 {
-                    AdvanceChampionship(at);
+                    AdvanceChampionship(World, at);
                     MailUnclaimedCheers(at);
                     World.Championship = SeedChampionship(at, at.AddDays(14));
                 }
@@ -85,7 +91,7 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
             if (a.Day < DayAt(now)) { a.Day = DayAt(now); a.RookieCount = 0; a.SpecialCount = 0; }
         }
         World.LastUtc = now;
-        AdvanceChampionship(now);
+        AdvanceChampionship(World, now);
     }
 
     private void Enroll()
