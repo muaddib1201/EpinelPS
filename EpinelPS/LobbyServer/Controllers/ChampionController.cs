@@ -4,18 +4,21 @@ namespace EpinelPS.LobbyServer.Controllers;
 
 public sealed partial class ArenaController
 {
+    [HttpPost("champion/group")]
     [HttpPost("champion/getgrouplist")]
     [HttpPost("champion/group/list")]
     [HttpPost("champion/getgroup")]
     public ActionResult<ResGetChampionArenaGroupList> GetChampionArenaGroupList([FromBodyProtobuf] ReqGetChampionArenaGroupList req) =>
         Run(s => s.Groups(req.Group));
 
+    [HttpPost("champion/group/result")]
     [HttpPost("champion/getgroupresultlist")]
     [HttpPost("champion/group/result/list")]
     [HttpPost("champion/groupresultlist")]
     public ActionResult<ResGetChampionArenaGroupResultList> GetChampionArenaGroupResultList([FromBodyProtobuf] ReqGetChampionArenaGroupResultList req) =>
         Run(s => s.GroupResult(req.Group));
 
+    [HttpPost("champion/profile")]
     [HttpPost("champion/getprofile")]
     [HttpPost("champion/profile/get")]
     public ActionResult<ResGetChampionArenaProfile> GetChampionArenaProfile([FromBodyProtobuf] ReqGetChampionArenaProfile req) =>

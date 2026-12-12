@@ -1032,12 +1032,31 @@ if (restarting)
         await Status(spectator,"arena/champion/setteam",teams,403);
         var set = await Post<ResSetChampionArenaTeam>(human,"arena/champion/setteam",teams);
         Check(set.MostLatestTeamSetSaveInfo != null && set.Teams.Count == 5, "save failed");
-        var profile = await Post<ResGetChampionArenaProfile>(human,"arena/champion/getprofile", new ReqGetChampionArenaProfile());
+        // Exercise the actual client route after a team save. An unhandled path can return HTTP 200 with no data.
+        async Task<ResGetChampionArenaGroupList> OpenGroup(ulong viewer, int number) =>
+            await Post<ResGetChampionArenaGroupList>(viewer, "arena/champion/group",
+                new ReqGetChampionArenaGroupList { Group = number });
+        var mine = await OpenGroup(human, 0);
+        Check(mine.GroupUsers.Count == 4 && mine.GroupUsers.Select(u => u.UserWithLastSeasonRankCondition.User.Usn)
+            .ToHashSet().SetEquals(Active().Players.Where(p => p.Group == entry.Group).Select(p => p.Id)),
+            "client group route missing entrants after team save");
+        Check(mine.GroupUsers.All(u => u.Characters.Select(c => c.Round).Order().SequenceEqual(Enumerable.Range(1, 5))
+            && u.Characters.All(c => c.CharacterTableId > 0 && c.Level == 400 && c.Combat > 0)), "empty group squads");
+        Check((await OpenGroup(human, 43)).Equals(mine) && (await OpenGroup(spectator, 0)).Equals(mine),
+            "non-local or omitted group returned an empty roster");
+        var other = await OpenGroup(human, 2);
+        Check(other.GroupUsers.Count == 4 && other.GroupUsers.Select(u => u.UserWithLastSeasonRankCondition.User.Usn)
+            .ToHashSet().SetEquals(Active().Players.Where(p => p.Group == 2).Select(p => p.Id)), "group switch");
+        Check(Active().Matches.Count == 0, "opening the group before play simulated a match");
+        var profile = await Post<ResGetChampionArenaProfile>(human,"arena/champion/profile", new ReqGetChampionArenaProfile());
         Check(profile.Teams.Count == 5 && profile.Teams.All(t => t.Slots.Count == 5), "profile not complete");
         void Hour(int h) => clock.Now = new DateTimeOffset(Active().StartUtc.AddTicks((Active().EndUtc - Active().StartUtc).Ticks*h/336));
         Hour(130);
         var league = await Post<ResGetChampionArenaGroupResultList>(human,"arena/champion/getgroupresultlist",new ReqGetChampionArenaGroupResultList());
         Check(league.User.Count == 4 && league.User.All(u => u.WinCount+u.LoseCount == 3), "league");
+        var results = await Post<ResGetChampionArenaGroupResultList>(human, "arena/champion/group/result",
+            new ReqGetChampionArenaGroupResultList { Group = 43 });
+        Check(results.Equals(league), "group results disagree with roster selection");
         Check(Active().Players.Where(p => p.Npc).All(p => p.Lineups.Count == 2 &&
             p.Lineups[1].Stage == 100 && p.Lineups[1].Slots.Select(s => s.Csn).Order()
                 .SequenceEqual(p.Lineups[0].Slots.Select(s => s.Csn).Order())), "NPC quarterfinal squads");

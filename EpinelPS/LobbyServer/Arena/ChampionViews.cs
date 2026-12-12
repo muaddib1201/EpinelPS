@@ -1,5 +1,6 @@
 ﻿using EpinelPS.Database;
 using EpinelPS.Data;
+using EpinelPS.Utils;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using CupStage = NetChampionArenaTeamSetStage;
@@ -66,7 +67,12 @@ internal sealed partial class ArenaService
         new() { ScheduleType = type, Schedules = { new NetSchedule { OnlyOnce = new NetOnlyOnceSchedule
             { StartAt = from.Ticks, EndAt = until.Ticks } } } };
 
-    private int ViewGroup(int group) => group > 0 ? group : Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
+    private int ViewGroup(int requested)
+    {
+        // A missing or non-local group should open the entrant's own group.
+        if (Cup.Players.Any(p => p.Group == requested)) return requested;
+        return Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
+    }
     private NetChampionArenaGroupUserData GroupPlayer(ChampionSeed player) => new()
     {
         UserWithLastSeasonRankCondition = ChampionUser(player, CupStage.League),
@@ -77,8 +83,16 @@ internal sealed partial class ArenaService
                 Level = Cup.Level, Combat = t.Sum(s => s.Power), CostumeTableId = lead.Costume };
         }) }
     };
-    internal ResGetChampionArenaGroupList Groups(int group) =>
-        new() { GroupUsers = { Cup.Players.Where(p => p.Group == ViewGroup(group)).Select(GroupPlayer) } };
+    internal ResGetChampionArenaGroupList Groups(int group)
+    {
+        int resolved = ViewGroup(group);
+        var list = new ResGetChampionArenaGroupList
+        {
+            GroupUsers = { Cup.Players.Where(p => p.Group == resolved).Select(GroupPlayer) }
+        };
+        Logging.WriteLine($"[ChampionArena] group requested={group} resolved={resolved} members={list.GroupUsers.Count}");
+        return list;
+    }
     internal ResGetChampionArenaGroupResultList GroupResult(int group) => new()
     {
         User = { LeagueOrder(Cup, ViewGroup(group)).Select((p,i) => new NetChampionArenaGroupRanker
