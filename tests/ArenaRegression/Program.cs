@@ -1042,8 +1042,22 @@ if (restarting)
             "client group route missing entrants after team save");
         Check(mine.GroupUsers.All(u => u.Characters.Select(c => c.Round).Order().SequenceEqual(Enumerable.Range(1, 5))
             && u.Characters.All(c => c.CharacterTableId > 0 && c.Level == 400 && c.Combat > 0)), "empty group squads");
-        Check((await OpenGroup(human, 43)).Equals(mine) && (await OpenGroup(spectator, 0)).Equals(mine),
-            "non-local or omitted group returned an empty roster");
+        Check((await OpenGroup(spectator, 0)).Equals(mine), "default spectator group");
+        var officialIds = Active().Players.Select(p => p.Id).ToHashSet();
+        var guests = await OpenGroup(human, 5);
+        var guestIds = guests.GroupUsers.Select(p => p.UserWithLastSeasonRankCondition.User.Usn).ToHashSet();
+        Check(guestIds.Count == 4 && !guestIds.Overlaps(officialIds)
+            && guestIds.All(id => Player((ulong)id).ManagedNpc != null), "group 5 repeated the qualifiers");
+        foreach (int page in new[] { 9, 11, 43 })
+        {
+            var alt = await OpenGroup(human, page);
+            Check(alt.GroupUsers.Count == 4 && alt.GroupUsers.All(u => u.Characters.Count == 5 &&
+                !officialIds.Contains(u.UserWithLastSeasonRankCondition.User.Usn)), "exhibition roster or squads");
+        }
+        var guestProfile = await Post<ResGetChampionArenaProfile>(human,"arena/champion/profile",
+            new ReqGetChampionArenaProfile { Usn = guestIds.First() });
+        Check(guestProfile.Teams.Count == 5 && guestProfile.Teams.All(t => t.Slots.Count == 5), "NPC profile");
+        Check((await OpenGroup(spectator, 5)).Equals(guests), "exhibition changed for another viewer");
         var other = await OpenGroup(human, 2);
         Check(other.GroupUsers.Count == 4 && other.GroupUsers.Select(u => u.UserWithLastSeasonRankCondition.User.Usn)
             .ToHashSet().SetEquals(Active().Players.Where(p => p.Group == 2).Select(p => p.Id)), "group switch");
@@ -1051,12 +1065,28 @@ if (restarting)
         var profile = await Post<ResGetChampionArenaProfile>(human,"arena/champion/profile", new ReqGetChampionArenaProfile());
         Check(profile.Teams.Count == 5 && profile.Teams.All(t => t.Slots.Count == 5), "profile not complete");
         void Hour(int h) => clock.Now = new DateTimeOffset(Active().StartUtc.AddTicks((Active().EndUtc - Active().StartUtc).Ticks*h/336));
+        Hour(10);
+        Active().LeagueLockedUtc = clock.Now.UtcDateTime;
+        var waiting = await Post<ResGetChampionArena>(human, "arena/champion/get", new ReqGetChampionArena());
+        Check(waiting.Schedule.ScheduleType == ChampionArenaScheduleType.LeagueWait && !waiting.BadgeData.CanTeamSet &&
+            waiting.BadgeData.NextSchedule.ScheduleType == ChampionArenaScheduleType.LeagueBattle &&
+            waiting.Schedule.Schedules.Single().OnlyOnce.EndAt == entry.BadgeData.NextSchedule.Schedules.Single().OnlyOnce.EndAt,
+            "early lock changed match time or failed to close edits");
+        await Status(human,"arena/champion/setteam",teams,403);
+        Hour(71);
+        Check((await OpenGroup(human, 1)).Equals(mine) && Active().Matches.Count == 0,
+            "league wait changed the lineup or started battles early");
+        stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!);
+        Check(Active().LeagueLockedUtc.HasValue && (await OpenGroup(human, 5)).Equals(guests),
+            "restart lost league lock or NPC lineup");
         Hour(130);
         var league = await Post<ResGetChampionArenaGroupResultList>(human,"arena/champion/getgroupresultlist",new ReqGetChampionArenaGroupResultList());
         Check(league.User.Count == 4 && league.User.All(u => u.WinCount+u.LoseCount == 3), "league");
         var results = await Post<ResGetChampionArenaGroupResultList>(human, "arena/champion/group/result",
-            new ReqGetChampionArenaGroupResultList { Group = 43 });
-        Check(results.Equals(league), "group results disagree with roster selection");
+            new ReqGetChampionArenaGroupResultList { Group = 5 });
+        Check(results.User.Count == 4 && results.User.All(r => r.WinCount + r.LoseCount == 3)
+            && results.User.Select(r => r.GroupUser.UserWithLastSeasonRankCondition.User.Usn).ToHashSet().SetEquals(guestIds)
+            && Active().Matches.Count == 16, "exhibition standings polluted the tournament");
         Check(Active().Players.Where(p => p.Npc).All(p => p.Lineups.Count == 2 &&
             p.Lineups[1].Stage == 100 && p.Lineups[1].Slots.Select(s => s.Csn).Order()
                 .SequenceEqual(p.Lineups[0].Slots.Select(s => s.Csn).Order())), "NPC quarterfinal squads");
@@ -1113,7 +1143,8 @@ if (restarting)
         Check(ranking.Equals(await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena())), "restart standings changed");
         Hour(336);
         await Post<ResGetChampionArena>(human,"arena/champion/get",new ReqGetChampionArena());
-        Check(Active().StartUtc > oldStart && State().Arena!.ChampionResults.Count == count && !Active().Settled,
+        Check(Active().StartUtc > oldStart && State().Arena!.ChampionResults.Count == count && !Active().Settled
+            && Active().LeagueLockedUtc == null,
             "season did not roll over or settled twice");
     });
 }

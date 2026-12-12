@@ -21,8 +21,12 @@ internal sealed partial class ArenaService
         (312, PhaseType.Battle2), (313, PhaseType.Battle2Result)
     ];
 
-    private static DateTime At(ChampionSeason cup, int hour) =>
-        cup.StartUtc.AddTicks((cup.EndUtc - cup.StartUtc).Ticks * hour / 336);
+    private static DateTime At(ChampionSeason cup, int hour)
+    {
+        var scheduled = cup.StartUtc.AddTicks((cup.EndUtc - cup.StartUtc).Ticks * hour / 336);
+        return hour == 72 && cup.LeagueLockedUtc is { } locked && locked >= cup.StartUtc && locked < scheduled
+            ? locked : scheduled;
+    }
     private static (PhaseType Type, DateTime Start, DateTime End, int Index) Phase(ChampionSeason cup, DateTime utc)
     {
         int i = Math.Max(0, Array.FindLastIndex(Phases, p => At(cup, p.Hour) <= utc));
@@ -126,14 +130,19 @@ internal sealed partial class ArenaService
             World.ChampionResults.Count(s => s.Standings.Any(p => p.Id == id && p.Condition >= (int)r.ConditionType)) >= r.ConditionValue);
     }
 
-    private void AdvanceChampionship(DateTime utc)
+    private static void PlayLeague(ChampionSeason c)
     {
-        if (World.Championship is not { Settled: false } c || utc < At(c, 78)) return;
         if (c.Matches.Count == 0)
             foreach (var p in c.Players)
                 foreach (var q in c.Players.Where(q => q.Group == p.Group && q.Seed > p.Seed))
                     Pair(c, 0, p.Id, q.Id);
         foreach (var m in c.Matches.Where(m => m.Size == 0)) Play(c, m);
+    }
+
+    private void AdvanceChampionship(DateTime utc)
+    {
+        if (World.Championship is not { Settled: false } c || utc < At(c, 78)) return;
+        PlayLeague(c);
         if (utc < At(c, 96)) return;
         if (!c.Matches.Any(m => m.Size == 8))
         {

@@ -5,6 +5,10 @@ public sealed class ChampionSeason
 {
     public DateTime StartUtc { get; set; }
     public DateTime EndUtc { get; set; }
+    // Optional per-season early cutoff. The league start and all later stages keep their original times.
+    public DateTime? LeagueLockedUtc { get; set; }
+    // Read-only exhibition pool, never included in the playoff draw or reward calculations.
+    public List<ChampionSeed>? ExhibitionPlayers { get; set; }
     public int Level { get; set; }
     public int TeamCount { get; set; }
     public List<ChampionSeed> Players { get; set; } = [];

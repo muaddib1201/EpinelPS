@@ -22,7 +22,7 @@ internal sealed partial class ArenaService
             var service = new ArenaService(owner, utc, null);
             if (world.Championship is { } c)
             {
-                if (utc < c.EndUtc && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
+                if (c.ExhibitionPlayers != null && utc < c.EndUtc && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
                     return service.ChampionEntry();
             }
             else if (JsonDb.Instance.Users.Count(p => p.Arena?.SpecialJoinedUtc != null && Points(p) > 0) < 8)
@@ -37,6 +37,7 @@ internal sealed partial class ArenaService
         if (World.Championship == null && end - now >= TimeSpan.FromDays(1))
             World.Championship = SeedChampionship(now, end);
         if (World.Championship == null) return ChampionArenaAvailability.Entry();
+        Cup.ExhibitionPlayers ??= ExhibitionPool(Cup);
         var p = Cup.Players.Find(p => p.Id == Viewer);
         var phase = Phase(Cup, now);
         var stage = EditingStage(phase.Type);
@@ -67,12 +68,9 @@ internal sealed partial class ArenaService
         new() { ScheduleType = type, Schedules = { new NetSchedule { OnlyOnce = new NetOnlyOnceSchedule
             { StartAt = from.Ticks, EndAt = until.Ticks } } } };
 
-    private int ViewGroup(int requested)
-    {
-        // A missing or non-local group should open the entrant's own group.
-        if (Cup.Players.Any(p => p.Group == requested)) return requested;
-        return Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
-    }
+    private int ViewGroup(int requested) =>
+        requested > 0 ? requested : Cup.Players.Find(p => p.Id == Viewer)?.Group ?? 1;
+
     private NetChampionArenaGroupUserData GroupPlayer(ChampionSeed player) => new()
     {
         UserWithLastSeasonRankCondition = ChampionUser(player, CupStage.League),
@@ -86,21 +84,25 @@ internal sealed partial class ArenaService
     internal ResGetChampionArenaGroupList Groups(int group)
     {
         int resolved = ViewGroup(group);
-        var list = new ResGetChampionArenaGroupList
-        {
-            GroupUsers = { Cup.Players.Where(p => p.Group == resolved).Select(GroupPlayer) }
-        };
-        Logging.WriteLine($"[ChampionArena] group requested={group} resolved={resolved} members={list.GroupUsers.Count}");
+        var members = resolved <= 2 ? Cup.Players.Where(p => p.Group == resolved) : ExhibitionGroup(resolved);
+        var list = new ResGetChampionArenaGroupList { GroupUsers = { members.Select(GroupPlayer) } };
+        Logging.WriteLine($"[ChampionArena] group requested={group} resolved={resolved} members={list.GroupUsers.Count} " +
+            $"phase={Phase(Cup, now).Type} representatives={list.GroupUsers.Sum(u => u.Characters.Count)}");
         return list;
     }
-    internal ResGetChampionArenaGroupResultList GroupResult(int group) => new()
+    internal ResGetChampionArenaGroupResultList GroupResult(int group)
     {
-        User = { LeagueOrder(Cup, ViewGroup(group)).Select((p,i) => new NetChampionArenaGroupRanker
+        int resolved = ViewGroup(group);
+        var league = resolved <= 2 ? Cup : ExhibitionResults(resolved);
+        return new()
         {
-            Rank = i+1, GroupUser = GroupPlayer(p), WinCount = LeagueWins(Cup,p.Id),
-            LoseCount = Cup.Matches.Count(m => m.Size == 0 && m.Winner != 0 && m.Winner != p.Id && (m.Red == p.Id || m.Blue == p.Id))
-        }) }
-    };
+            User = { LeagueOrder(league, resolved).Select((p,i) => new NetChampionArenaGroupRanker
+            {
+                Rank = i+1, GroupUser = GroupPlayer(p), WinCount = LeagueWins(league,p.Id),
+                LoseCount = league.Matches.Count(m => m.Size == 0 && m.Winner != 0 && m.Winner != p.Id && (m.Red == p.Id || m.Blue == p.Id))
+            }) }
+        };
+    }
 
     private static ChampionArenaBattleType MatchType(int size) => size switch
     {
