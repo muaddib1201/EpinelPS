@@ -23,6 +23,7 @@ public class GetTeamData : LobbyMessage
                 response.TypeTeams.Add(item.Value);
             }
         }
+        Arena.ArenaService.IncludeChampionTeam(user, response.TypeTeams);
         await WriteDataAsync(response);
     }
 }

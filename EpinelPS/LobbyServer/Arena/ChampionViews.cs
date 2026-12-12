@@ -56,8 +56,10 @@ internal sealed partial class ArenaService
             HasBetCurrentRound = size != 0 && Cup.Matches.Any(m => m.Size == size && MyCheer(m) != null),
             ChampionArenaContentsState = ChampionArenaContentsState.Success
         };
-        return new() { Group = p?.Group ?? 0, Schedule = badge.Schedule.Clone(), BadgeData = badge,
+        var result = new ResGetChampionArena { Group = p?.Group ?? 0, Schedule = badge.Schedule.Clone(), BadgeData = badge,
             ChampionArenaContentsState = ChampionArenaContentsState.Success };
+        if (user.Arena != null) result.AlreadyRewardIds.AddRange(user.Arena.ChampionMilestones.Order());
+        return result;
     }
 
     private static NetChampionArenaSchedule Calendar(PhaseType type, DateTime from, DateTime until) =>

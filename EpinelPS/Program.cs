@@ -186,6 +186,9 @@ internal class Program
                 return;
             }
 
+            if (JsonDb.Instance.Users.FirstOrDefault(u => !u.IsBanned && u.ManagedNpc == null && u.Arena != null) is { } viewer)
+                LobbyServer.Arena.ArenaService.ReadChampion(viewer, DateTime.UtcNow);
+
             app.UseDefaultFiles();
             app.UseStaticFiles();
             app.UseMiddleware<EncryptionMiddleware>();

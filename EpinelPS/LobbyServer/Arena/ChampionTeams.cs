@@ -23,11 +23,15 @@ internal sealed partial class ArenaService
             Level = rule?.CharacterLv is > 0 and <= 1000 ? rule.CharacterLv : 400,
             TeamCount = rule?.TeamCount == 3 ? 3 : 5 };
         var entrants = Participants(true).Where(u => u.Arena!.SpecialJoinedUtc <= start && Points(u) > 0)
-            .OrderByDescending(Points).ThenBy(u => u.Arena!.SpecialRank).ThenBy(u => u.ID);
+            .OrderByDescending(Points).ThenBy(u => u.Arena!.SpecialRank).ThenBy(u => u.ID).Take(8);
         foreach (var u in entrants)
         {
             var lineup = AutoLineup(u, cup);
-            if (lineup == null) continue;
+            if (lineup == null)
+            {
+                Logging.Warn("[ChampionArena] A qualifier cannot field five complete teams. Keeping the tournament closed.");
+                return null;
+            }
             int seed = cup.Players.Count + 1;
             var profile = LobbyHandler.CreateWholeUserDataFromDbUser(u);
             profile.TeamCombat = lineup.Slots.Sum(c => c.Power);
@@ -68,6 +72,22 @@ internal sealed partial class ArenaService
             pool.RemoveAt(0);
         }
         return new(0, null, squads.SelectMany((team, r) => team.Select((c, s) => c with { Round = r + 1, Slot = s + 1 })).ToList());
+    }
+
+    internal static void IncludeChampionTeam(User owner, Google.Protobuf.Collections.RepeatedField<NetUserTeamData> teams)
+    {
+        lock (JsonDb.SaveLock)
+        {
+            var player = JsonDb.Instance.Arena?.Championship?.Players.Find(p => p.Id == (long)owner.ID);
+            if (player == null) return;
+            var data = new NetUserTeamData { Type = (int)TeamType.ChampionArena, LastContentsTeamNumber = 1 };
+            foreach (var round in player.Lineups.Last().Slots.GroupBy(s => s.Round))
+                data.Teams.Add(new NetTeamData { TeamNumber = round.Key,
+                    Slots = { round.Select(s => new NetTeamSlot { Slot = s.Slot, Value = s.Csn }) } });
+            var old = teams.FirstOrDefault(t => t.Type == data.Type);
+            if (old != null) teams.Remove(old);
+            teams.Add(data);
+        }
     }
 
     internal ResSetChampionArenaTeam SetChampionTeams(ReqSetChampionArenaTeam req)
@@ -111,6 +131,7 @@ internal sealed partial class ArenaService
 
     internal ResGetChampionArenaProfile ChampionProfile(ReqGetChampionArenaProfile req)
     {
+        if (!Enum.IsDefined(req.Stage)) throw new BadHttpRequestException("Unknown roster stage.",400);
         var player = Seed(Cup, req.Usn == 0 ? Viewer : req.Usn);
         var result = new ResGetChampionArenaProfile { UserWithLastSeasonRankCondition = ChampionUser(player) };
         foreach (var team in Lineup(player, req.Stage).Slots.GroupBy(c => c.Round))

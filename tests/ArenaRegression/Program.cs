@@ -140,6 +140,7 @@ app.MapPost("/v1/User/Get", c => new EpinelPS.LobbyServer.LobbyUser.GetUser().Ha
 app.MapPost("/v1/lobby/usertitle/get", c => new EpinelPS.LobbyServer.LobbyUser.GetUserTitle().HandleAsync(c));
 app.MapPost("/v1/lobby/usertitle/set", c => new EpinelPS.LobbyServer.LobbyUser.SetUserTitleData().HandleAsync(c));
 app.MapPost("/v1/wallet/get", c => new EpinelPS.LobbyServer.Wallet.GetWallet().HandleAsync(c));
+app.MapPost("/v1/team/get", c => new EpinelPS.LobbyServer.Team.GetTeamData().HandleAsync(c));
 app.MapPost("/v1/team/setteam", c => new EpinelPS.LobbyServer.Team.SetTeam().HandleAsync(c));
 app.MapPost("/v1/mail/obtain2", c => new EpinelPS.LobbyServer.LobbyUser.Mail.Obtain2().HandleAsync(c));
 app.MapPost("/v1/mail/allobtain", c => new EpinelPS.LobbyServer.LobbyUser.Mail.AllObtain().HandleAsync(c));
@@ -778,6 +779,8 @@ if (restarting)
     {
         const ulong id = 7018;
         var player = Player(id);
+        // Exercise the no-season fallback explicitly even when earlier calls seeded a live tournament.
+        State().Arena!.Championship = null;
         var stored = player.Arena!.UnlockBadgeReceipts!;
         var special = stored.Single(b => b.Location == "12" && !b.Unique);
         await Post<ResDeleteBadge>(id, "badge/delete", new ReqDeleteBadge { BadgeSeqList = { special.Seq } });
@@ -1006,6 +1009,11 @@ if (restarting)
         foreach (var u in users) u.Arena!.PointScaled = u.ID == human ? 1000000000 : u.ManagedNpc != null ? 100000000 : 10000;
         State().Arena!.Championship = null;
         var entry = await Post<ResGetChampionArena>(human, "arena/champion/get", new ReqGetChampionArena());
+        var activeLogin = await Post<ResSyncBadge>(human, "badge/sync", new ReqSyncBadge { LastBadgeSeq = -1, LastUniqueBadgeSeq = -1 });
+        Check(activeLogin.BadgeList.Any(b => b.BadgeContent == BadgeContents.ContentsOpen && b.Location == "13"),
+            "active tournament did not restore its unlock");
+        var teamView = await Post<ResGetTeamData>(human, "team/get", new ReqGetTeamData());
+        Check(teamView.TypeTeams.Single(t => t.Type == 19).Teams.Count == 5, "active champion lineup missing");
         Check(!entry.IsBan && entry.Group == 1 && entry.BadgeData.CanTeamSet && entry.Schedule.Schedules.Count == 1, "not seeded");
         Check(Active().Players.Count == 8 && Active().Players.Count(p => p.Npc) == 7, "incorrect NPC field");
         var first = Active().Players.First();
@@ -1060,10 +1068,15 @@ if (restarting)
         var finalist = (ulong)finals.Matches.Single().RedUser.User.Usn;
         Check((await Post<ResGetChampionArena>(finalist,"arena/champion/get",new ReqGetChampionArena())).BadgeData.CanTeamSet, "final roster window");
         Hour(320);
+        Directory.CreateDirectory(save + ".tmp");
+        try { await Status(human,"arena/champion/toprank",new ReqTopRankChampionArena(),500); }
+        finally { Directory.Delete(save + ".tmp"); }
+        Check(!Active().Settled && Active().Matches.Count(m => m.Winner != 0) == 18, "failed settlement was not rolled back");
         var ranking = await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena());
         Check(ranking.Rankers.Count == 8 && Active().Settled && Active().Matches.Count == 19 &&
             Active().Matches.All(m => m.Rounds.Count is >=3 and <=5 && m.Rounds.Count(r=>r.Winner==m.Winner)==3), "final standings");
         var count = State().Arena!.ChampionResults.Count;
+        Console.WriteLine($"CUP settled: {Active().Matches.Count} matches, {Player(human).Arena!.ChampionMilestones.Count} milestones, cheer {prize.Reward.Currency.Single().Value}");
         var oldStart = Active().StartUtc;
         stateProperty.SetValue(null,JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!);
         Check(ranking.Equals(await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena())), "restart standings changed");

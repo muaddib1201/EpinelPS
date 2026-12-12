@@ -17,6 +17,7 @@ public sealed record ArenaUnlockReceipt(long Seq, string Location, byte[] GuidBy
 
 public sealed class ArenaPlayer
 {
+    public HashSet<int> ChampionMilestones { get; set; } = [];
     public DateTime? RookieJoinedUtc { get; set; }
     public DateTime? SpecialJoinedUtc { get; set; }
     public int Rating { get; set; } = 1000;

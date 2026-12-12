@@ -84,6 +84,14 @@ internal sealed partial class ArenaService
             .ThenByDescending(p => c.Matches.Where(m => m.Size == 0 && (m.Red == p.Id || m.Blue == p.Id))
                 .Sum(m => m.Rounds.Sum(r => r.Winner == p.Id ? 1 : -1))).ThenBy(p => p.Seed);
 
+    private IEnumerable<ArenaChampionTotalRankRecord> Milestones(long id)
+    {
+        var data = GameData.Instance;
+        return data.ChampionRanks.Values.Where(r => r.ConditionValue > 0 && (int)r.ConditionType > 0 &&
+            data.RewardDataRecords.TryGetValue(r.RewardId, out var reward) && reward.Rewards.Any(x => x.RewardType != RewardType.None) &&
+            World.ChampionResults.Count(s => s.Standings.Any(p => p.Id == id && p.Condition >= (int)r.ConditionType)) >= r.ConditionValue);
+    }
+
     private void AdvanceChampionship(DateTime utc)
     {
         if (World.Championship is not { Settled: false } c || utc < At(c, 78)) return;
@@ -118,8 +126,12 @@ internal sealed partial class ArenaService
         foreach (var rank in rankings)
         {
             var owner = JsonDb.GetUser((ulong)rank.Id);
-            if (owner != null && owner.ManagedNpc == null)
-                ChampionMail(owner, "冠军竞技场 · 第 " + rank.Place + " 名", (9 - rank.Place) * 10000, At(c,312));
+            if (owner == null || owner.ManagedNpc != null) continue;
+            foreach (var reward in Milestones(rank.Id))
+            {
+                if (!owner.Arena!.ChampionMilestones.Add(reward.Id)) continue;
+                RankMail(owner, reward.RewardId, "冠军竞技场 · 赛季成就", rank.Place, At(c,312));
+            }
         }
     }
 }
