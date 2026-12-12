@@ -146,6 +146,7 @@ app.MapPost("/v1/mail/allobtain", c => new EpinelPS.LobbyServer.LobbyUser.Mail.A
 app.MapPost("/v1/arena/champion/get", c => new EpinelPS.LobbyServer.Arena.GetChampion().HandleAsync(c));
 app.MapPost("/v1/badge/permanentcontent", c => new EpinelPS.LobbyServer.Badge.PermanentContent().HandleAsync(c));
 app.MapPost("/v1/badge/record/content", c => LobbyHandler.DispatchSingle(c));
+app.MapPost("/v1/badge/sync", c => LobbyHandler.DispatchSingle(c));
 app.MapPost("/v1/arena/legacy/getbaninfo", c => new EpinelPS.LobbyServer.Arena.GetArenaBanInfo().HandleAsync(c));
 await app.StartAsync();
 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/v1/") };
@@ -758,6 +759,40 @@ if (restarting)
 }
 else
 {
+    await Test("badge sync traces empty and populated client lists across an Arena visit without applying them", async () =>
+    {
+        const ulong id = 7020;
+        var player = Player(id);
+        var expected = new ResSyncBadge();
+        expected.BadgeList.AddRange(player.Badges.Select(b => b.ToNet()));
+        var before = player.LastBadgeSeq;
+        var output = Console.Out;
+        using var capture = new StringWriter();
+        try
+        {
+            Console.SetOut(capture);
+            Check(expected.Equals(await Post<ResSyncBadge>(id, "badge/sync", new ReqSyncBadge())), "empty sync changed");
+            await Post<ResRecordContentEnter>(id, "badge/record/content", new ReqRecordContentEnter { ContentType = NetEnteredContentType.Arena });
+            var request = new ReqSyncBadge
+            {
+                LastBadgeSeq = 17, LastUniqueBadgeSeq = 19,
+                NewClientBadgeList = { new NetBadge { Seq = 18, BadgeContent = BadgeContents.ContentsOpen, Location = "11\nnext" } },
+                NewUniqueBadgeList = { new NetUniqueBadge { Seq = 20, BadgeContent = BadgeContents.ChampionArenaParticipating, Location = "13" } }
+            };
+            Check(expected.Equals(await Post<ResSyncBadge>(id, "badge/sync", request)), "sync changed the server reply");
+        }
+        finally { Console.SetOut(output); }
+        const string prefix = "[ArenaBadgeSync] ";
+        var rows = capture.ToString().Split('\n').Where(line => line.StartsWith(prefix)).Select(line => JObject.Parse(line[prefix.Length..])).ToArray();
+        Check(rows.Length == 2 && !rows[0]["NewClientBadgeList"]!.Any() && !rows[0]["NewUniqueBadgeList"]!.Any(), "missing empty sync");
+        var row = rows[1];
+        Check((long)row["LastBadgeSeq"]! == 17 && (long)row["LastUniqueBadgeSeq"]! == 19 &&
+            (DateTime)row["ArenaEnteredUtc"]! == player.Arena!.OverviewEnteredUtc &&
+            (string?)row.SelectToken("NewClientBadgeList[0].Location") == "11\nnext" &&
+            (int)row.SelectToken("NewUniqueBadgeList[0].Type")! == (int)BadgeContents.ChampionArenaParticipating &&
+            !row.ToString().Contains("BadgeGuid"), "sync trace lost the visit, sequence or list details");
+        Check(player.LastBadgeSeq == before && player.Badges.Count == expected.BadgeList.Count, "sync saved client badges");
+    });
     await Test("Arena badge reports the recorded overview visit without synthesising daily reminders", async () =>
     {
         // Free attempts, a half-full reward box and a new game day used to replace the visit
