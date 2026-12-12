@@ -1081,6 +1081,35 @@ if (restarting)
         stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!);
         Check(Active().LeagueLockedUtc.HasValue && (await OpenGroup(human, 5)).Equals(guests),
             "restart lost league lock or NPC lineup");
+        // The PC client calls groupresult, without a slash or a list suffix.
+        Hour(100);
+        var announced = await Post<ResGetChampionArena>(human, "arena/champion/get", new ReqGetChampionArena());
+        Check(announced.Schedule.ScheduleType == ChampionArenaScheduleType.LeagueResult, "expected group results");
+        var savedCup = JsonConvert.SerializeObject(Active());
+        async Task<ResGetChampionArenaGroupResultList> ResultsFor(int group) =>
+            await Post<ResGetChampionArenaGroupResultList>(human, "arena/champion/groupresult",
+                new ReqGetChampionArenaGroupResultList { Group = group });
+        var mineResults = await ResultsFor(0);
+        Check(mineResults.Equals(await ResultsFor(1)), "default result group");
+        foreach (int group in new[] { 1, 2, 5 })
+        {
+            var standings = await ResultsFor(group);
+            var members = await OpenGroup(human, group);
+            Check(standings.User.Select(r => r.Rank).SequenceEqual([1, 2, 3, 4]) &&
+                standings.User.All(r => r.WinCount + r.LoseCount == 3 && r.GroupUser.Characters.Count == 5) &&
+                standings.User.Sum(r => r.WinCount) == 6 &&
+                standings.User.Select(r => r.GroupUser.UserWithLastSeasonRankCondition.User.Usn).ToHashSet()
+                    .SetEquals(members.GroupUsers.Select(p => p.UserWithLastSeasonRankCondition.User.Usn)), $"groupresult {group}");
+        }
+        var myGames = await Post<ResGetChampionArenaGroupReplay>(human,"arena/champion/groupreplay",new ReqGetChampionArenaGroupReplay());
+        Check(myGames.Matches.Count == 3 && myGames.Matches.All(g => g.Replays.Count is >= 3 and <= 5) &&
+            myGames.Matches.Count(g => g.IsWin) == mineResults.User.Single(r =>
+                r.GroupUser.UserWithLastSeasonRankCondition.User.Usn == (long)human).WinCount, "league replay mismatch");
+        var draw = await Post<ResChampionArenaMatchList>(human,"arena/champion/match",new ReqChampionArenaMatchList { Group = 1 });
+        Check(draw.Matches.Count == 4 && draw.Matches.All(m => !m.IsMatch) &&
+            JsonConvert.SerializeObject(Active()) == savedCup, "reading results changed saved matches or schedule");
+        await Status(0, "arena/champion/groupresult", new ReqGetChampionArenaGroupResultList(), 401);
+        Console.WriteLine("PASS: client groupresult returns four ranked players per group, league rounds and unchanged draw");
         Hour(130);
         var league = await Post<ResGetChampionArenaGroupResultList>(human,"arena/champion/getgroupresultlist",new ReqGetChampionArenaGroupResultList());
         Check(league.User.Count == 4 && league.User.All(u => u.WinCount+u.LoseCount == 3), "league");
@@ -1114,17 +1143,34 @@ if (restarting)
         }
         var votes = await Post<ResGetChampionArenaBetting>(human,"arena/champion/getbetting",new ReqGetChampionArenaBetting { MatchId = pair.MatchId });
         Check(votes.BlueUser.BettingCount == 1 && votes.RedUser.BettingCount == 1, "duplicated picks");
+        Hour(195);
+        var completed = await Post<ResChampionArenaMatchList>(human,"arena/champion/getmatch",new ReqChampionArenaMatchList());
+        Check(completed.Matches.Count == 6 && completed.Matches.Count(m => m.IsMatch) == 4, "quarterfinal progression");
+        var last = await Post<ResChampionArenaLastMatch>(human,"arena/champion/lastmatch",new ReqChampionArenaLastMatch());
+        var played = completed.Matches.Single(m => m.MatchId.Equals(last.MatchId));
+        Check(played.RedUser.User.Usn == (long)human || played.BlueUser.User.Usn == (long)human, "last match not mine");
+        var rounds = await Post<ResGetChampionArenaReplay>(human, "arena/champion/replay",
+            new ReqGetChampionArenaReplay { MatchId = last.MatchId });
+        Check(rounds.Replays.Count(r => r.WinnerUsn == played.WinnerUsn) == 3 &&
+            rounds.Replays.All(r => r.WinnerUsn != r.LoserUsn), "knockout rounds do not match bracket");
+        var history = await Post<ResChampionArenaBettingHistory>(human, "arena/champion/bettinghistory", new ReqChampionArenaBettingHistory());
+        var voteInfo = await Post<ResGetChampionArenaBetting>(human,"arena/champion/bettinginfo",new ReqGetChampionArenaBetting { MatchId = pair.MatchId });
+        Check(history.History.Count == 1 && history.History.Single().MatchId.Equals(pair.MatchId) &&
+            voteInfo.BettingReward.BettingHistory.Equals(history.History.Single()), "betting result and history disagree");
+        Console.WriteLine("PASS: quarterfinal bracket, last match, rounds, cheer details and history agree");
         Hour(245);
         var bracket = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
         Check(bracket.Matches.Count == 7 && bracket.Matches.Count(m => m.WinnerUsn > 0) == 6, "bracket progression");
         var victor = bracket.Matches[0].WinnerUsn == pair.RedUser.User.Usn ? human : spectator;
         long balance = Player(victor).Currency.GetValueOrDefault(CurrencyType.Gold);
         var prize = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/obtainbettingreward",new ReqObtainChampionArenaBettingReward(),"c101");
-        var again = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/obtainbettingreward",new ReqObtainChampionArenaBettingReward(),"c101");
+        var again = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/betting/reward/obtain",new ReqObtainChampionArenaBettingReward(),"c101");
         Check(prize.Equals(again) && prize.Reward.Currency.Single().Value > 0 &&
             Player(victor).Currency[CurrencyType.Gold] == balance + prize.Reward.Currency.Single().Value, "double award");
         Hour(270);
         var finals = await Post<ResChampionArenaFinalList>(human,"arena/champion/finallist",new ReqChampionArenaFinalList());
+        Check(finals.Matches.Count == 1 && !finals.Matches.Single().IsMatch &&
+            finals.Equals(await Post<ResChampionArenaFinalList>(human,"arena/champion/final",new ReqChampionArenaFinalList())), "final aliases");
         var duel = Active().Matches.Single(m => m.Size == 2);
         Check(Active().Players.Where(p => p.Npc).All(p => p.Lineups.Count ==
             (p.Id == duel.Red || p.Id == duel.Blue ? 3 : 2)), "NPC final edit eligibility");
@@ -1138,6 +1184,9 @@ if (restarting)
         var ranking = await Post<ResTopRankChampionArena>(human,"arena/champion/toprank",new ReqTopRankChampionArena());
         Check(ranking.Rankers.Count == 8 && Active().Settled && Active().Matches.Count == 19 &&
             Active().Matches.All(m => m.Rounds.Count is >=3 and <=5 && m.Rounds.Count(r=>r.Winner==m.Winner)==3), "final standings");
+        var finished = await Post<ResChampionArenaFinalList>(human,"arena/champion/getfinal",new ReqChampionArenaFinalList());
+        Check(finished.Matches.Single().IsMatch && finished.Matches.Single().WinnerUsn == ranking.Rankers.First().User.Usn,
+            "final winner and season rank disagree");
         var count = State().Arena!.ChampionResults.Count;
         Console.WriteLine($"CUP settled: {Active().Matches.Count} matches, {Player(human).Arena!.ChampionMilestones.Count} milestones, cheer {prize.Reward.Currency.Single().Value}");
         var oldStart = Active().StartUtc;

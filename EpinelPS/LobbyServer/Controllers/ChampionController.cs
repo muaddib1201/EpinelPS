@@ -11,6 +11,8 @@ public sealed partial class ArenaController
     public ActionResult<ResGetChampionArenaGroupList> GetChampionArenaGroupList([FromBodyProtobuf] ReqGetChampionArenaGroupList req) =>
         Run(s => s.Groups(req.Group));
 
+    [HttpPost("champion/groupresult")]
+    [HttpPost("champion/getgroupresult")]
     [HttpPost("champion/group/result")]
     [HttpPost("champion/getgroupresultlist")]
     [HttpPost("champion/group/result/list")]
@@ -34,18 +36,23 @@ public sealed partial class ArenaController
     public ActionResult<ResTopRankChampionArena> TopRankChampionArena([FromBodyProtobuf] ReqTopRankChampionArena req) =>
         Run(s => s.ChampionRanking());
 
+    [HttpPost("champion/match")]
+    [HttpPost("champion/getmatch")]
     [HttpPost("champion/matchlist")]
     [HttpPost("champion/match/list")]
     [HttpPost("champion/getmatchlist")]
     public ActionResult<ResChampionArenaMatchList> ChampionArenaMatchList([FromBodyProtobuf] ReqChampionArenaMatchList req) =>
         Run(s => s.Knockout());
 
+    [HttpPost("champion/final")]
+    [HttpPost("champion/getfinal")]
     [HttpPost("champion/finallist")]
     [HttpPost("champion/final/list")]
     [HttpPost("champion/getfinallist")]
     public ActionResult<ResChampionArenaFinalList> ChampionArenaFinalList([FromBodyProtobuf] ReqChampionArenaFinalList req) =>
         Run(s => s.Finals());
 
+    [HttpPost("champion/last/match")]
     [HttpPost("champion/lastmatch")]
     [HttpPost("champion/getlastmatch")]
     public ActionResult<ResChampionArenaLastMatch> ChampionArenaLastMatch([FromBodyProtobuf] ReqChampionArenaLastMatch req) =>
@@ -57,6 +64,7 @@ public sealed partial class ArenaController
         Run(s => s.RoundResults(req.MatchId));
 
     [HttpPost("champion/getgroupreplay")]
+    [HttpPost("champion/groupreplay")]
     [HttpPost("champion/group/replay")]
     public ActionResult<ResGetChampionArenaGroupReplay> GetChampionArenaGroupReplay([FromBodyProtobuf] ReqGetChampionArenaGroupReplay req) =>
         Run(s => s.LeagueResults());
@@ -66,6 +74,7 @@ public sealed partial class ArenaController
         Run(s => s.Cheer(req));
 
     [HttpPost("champion/getbetting")]
+    [HttpPost("champion/bettinginfo")]
     [HttpPost("champion/betting/get")]
     public ActionResult<ResGetChampionArenaBetting> GetChampionArenaBetting([FromBodyProtobuf] ReqGetChampionArenaBetting req) =>
         Run(s => s.GetCheer(req.MatchId));
@@ -77,6 +86,7 @@ public sealed partial class ArenaController
         Run(s => s.CheerHistory());
 
     [HttpPost("champion/obtainbettingreward")]
+    [HttpPost("champion/betting/reward/obtain")]
     [HttpPost("champion/betting/obtainreward")]
     public ActionResult<ResObtainChampionArenaBettingReward> ObtainChampionArenaBettingReward([FromBodyProtobuf] ReqObtainChampionArenaBettingReward req) =>
         Run(s => s.ClaimCheer(req));
