@@ -31,6 +31,13 @@ JArray Find(string query, string lang = "zh") =>
 var all = Find("");
 Check(all.Count == data.itemMaterialTable.Count + data.ItemEquipTable.Count + data.ConsumableItems.Count +
     data.PieceItems.Count + data.ItemHarmonyCubeTable.Count, "All item sources are searchable");
+string? Icon(int id) => (string?)all.Single(i => (int)i["id"]! == id)["icon"];
+Check(Icon(7091001) == "material_characterskill_a_r" && Icon(7091002) == "material_characterskill_a_sr" &&
+    Icon(7092001) == "icn_material_characterskill_b_r", "Skill and burst manuals use their own sprites");
+Check(Icon(9110001) == "icn_consume_gold_r" && Icon(3110101) == "icn_equipment_head_attacker_t1" &&
+    Icon(1000301) == "ie_10001", "Box, equipment and cube icons use the right table");
+Check(Icon(5100010) == "si_c010_00_s" && Icon(5310301) == "im_59002", "Character and generic pieces use different sprites");
+Check(all.All(i => !string.IsNullOrWhiteSpace((string?)i["icon"])), "Every item has an icon key");
 var manual = Find("技能手册").Single(i => (int)i["id"]! == 7091001);
 Check((string?)manual["name"] == "技能手册 I" && manual["aliases"]!.Values<string>().Contains("技能手冊 I"),
     "Simplified and traditional names resolve without a locale cache");
