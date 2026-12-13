@@ -124,21 +124,22 @@ internal sealed partial class ArenaService
     internal ResChampionArenaMatchList Knockout(int group)
     {
         var own = Cup.Matches.FirstOrDefault(m => m.Size == 64 && (m.Red == Viewer || m.Blue == Viewer));
-        int section = group is >= 1 and <= 8 ? group : own == null ? 1 : Section(own);
-        var pick = CurrentPick();
-        var supported = Cup.Matches.FirstOrDefault(m => m.Size >= 16 && MyCheer(m) != null && m.Winner == 0);
+        int home = own == null ? 1 : Section(own);
+        int section = group is >= 1 and <= 8 ? group : home;
+        var target = CheerTarget(home);
+        Logging.WriteLine($"[ChampionArena] bracket section={section} cheerRound={target?.Size} cheerMatch={target?.Index}");
         return new()
         {
             TournamentGroup = section,
             Matches = { Cup.Matches.Where(m => m.Size >= 16 && Section(m) == section).Select(MatchView) },
-            BettingHistory = pick, NonReceivedBettingHistory = PendingCheer(),
-            BettingMatchGroup = supported == null ? section : Section(supported)
+            BettingHistory = CheerInfo(target), NonReceivedBettingHistory = PendingCheer(),
+            BettingMatchGroup = target == null ? home : Section(target)
         };
     }
     internal ResChampionArenaFinalList Finals() => new()
     {
         Matches = { Cup.Matches.Where(m => m.Size is 8 or 4 or 2).Select(MatchView) },
-        BettingHistory = CurrentPick(), NonReceivedBettingHistory = PendingCheer()
+        BettingHistory = CheerInfo(CheerTarget(null)), NonReceivedBettingHistory = PendingCheer()
     };
     internal ResChampionArenaLastMatch LastChampionMatch()
     {

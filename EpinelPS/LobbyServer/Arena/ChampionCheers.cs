@@ -23,19 +23,38 @@ internal sealed partial class ArenaService
     private ChampionMatch? PendingMatch() => Cup.Matches.Find(m => m.Size > 0 && m.Winner != 0 && MyCheer(m) is { Claimed: false });
     private NetChampionArenaBettingHistory? PendingCheer() => PendingMatch() is { } m ? History(m) : null;
 
-    private NetChampionArenaMatchBetting? CurrentPick()
+    private ChampionMatch? VotedMatch(int size) =>
+        Cup.Matches.Find(m => m.Size == size && MyCheer(m) != null);
+
+    // The PC client reads BettingHistory.MatchId to open the dialog before a side
+    // has been chosen. Offer an actual unplayed match without creating a vote.
+    // A null section denotes the final bracket (8, 4, 2).
+    private ChampionMatch? CheerTarget(int? section)
     {
-        int size = CheerSize(Phase(Cup,now).Type);
-        var match = Cup.Matches.Find(m => m.Size == size && MyCheer(m) != null);
-        return match == null ? null : new() { MatchId = ByteString.CopyFrom(match.Id), BettingUsn = MyCheer(match)!.Pick };
+        int size = CheerSize(Phase(Cup, now).Type);
+        if (size == 0 || (size >= 16) != section.HasValue) return null;
+        if (VotedMatch(size) is { } voted) return voted;
+
+        var matches = Cup.Matches.Where(m => m.Size == size && m.Winner == 0 && m.Id.Length > 0 &&
+            (!section.HasValue || Section(m) == section.Value)).OrderBy(m => m.Index).ToArray();
+        if (matches.Length == 0) return null;
+        // Independent of the page being viewed, process lifetime and match results.
+        ulong offset = user.ID + (ulong)DateOnly.FromDateTime(Cup.StartUtc).DayNumber;
+        return matches[(int)(offset % (ulong)matches.Length)];
     }
+
+    private NetChampionArenaMatchBetting? CheerInfo(ChampionMatch? match) => match == null ? null : new()
+    {
+        MatchId = ByteString.CopyFrom(match.Id),
+        BettingUsn = MyCheer(match)?.Pick ?? 0
+    };
 
     internal ResChampionArenaBetting Cheer(ReqChampionArenaBetting req)
     {
         var m = FindMatch(req.MatchId);
         if (MyCheer(m)?.Pick == req.BettingUsn) return new();
         if (m.Size == 0 || m.Size != CheerSize(Phase(Cup,now).Type) || m.Winner != 0 ||
-            (req.BettingUsn != m.Red && req.BettingUsn != m.Blue) || CurrentPick() != null)
+            (req.BettingUsn != m.Red && req.BettingUsn != m.Blue) || VotedMatch(m.Size) != null)
             throw new BadHttpRequestException("Pick one participant in the current cheer window.", 409);
         Cup.Cheers.Add(new(Viewer, m.Id, req.BettingUsn));
         return new();
@@ -55,6 +74,7 @@ internal sealed partial class ArenaService
     internal ResGetChampionArenaBetting GetCheer(ByteString id)
     {
         var m = FindMatch(id);
+        EpinelPS.Utils.Logging.WriteLine($"[ChampionArena] cheer details round={m.Size} match={m.Index} voted={MyCheer(m) != null}");
         NetChampionArenaBettingInfo Side(long side) => new()
         {
             UserWithLastSeasonRankCondition = ChampionUser(Seed(Cup,side), StageFor(m)),
