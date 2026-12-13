@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using EpinelPS.Utils;
@@ -72,7 +73,16 @@ internal sealed class ChampionReplayTrial
     // Fixed integer tuples keep event order and omit all account/profile metadata.
     private static byte[] Encode(CupReplay f)
     {
-        using var stream = new MemoryStream();
+        // The client calls UnZipData before deserialization. Compress the file itself,
+        // independently of HTTP content negotiation, and finish the stream before reading.
+        using var output = new MemoryStream();
+        using (var compressor = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
+            WritePayload(compressor, f);
+        return output.ToArray();
+    }
+
+    private static void WritePayload(Stream stream, CupReplay f)
+    {
         void Tag(byte b) => stream.WriteByte(b);
         void Key(string key)
         {
@@ -109,6 +119,5 @@ internal sealed class ChampionReplayTrial
             Tag(0x95);
             Number(e.Ms); Number((int)e.Kind); Number(e.Source); Number(e.Target); Number(e.Amount);
         }
-        return stream.ToArray();
     }
 }

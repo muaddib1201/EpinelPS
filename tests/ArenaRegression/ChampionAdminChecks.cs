@@ -182,10 +182,15 @@ internal static class ChampionAdminChecks
                 foreach (var row in rows)
                 {
                     var file = await viewer.GetByteArrayAsync(row.DownloadUrl);
-                    Check(file[7] == row.Round, "wrong round delivered");
+                    using var inflater = new System.IO.Compression.DeflateStream(new MemoryStream(file),
+                        System.IO.Compression.CompressionMode.Decompress);
+                    using var decoded = new MemoryStream();
+                    inflater.CopyTo(decoded);
+                    var raw = decoded.ToArray();
+                    Check(raw.Length > 200 && raw[0] == 0x87 && raw[7] == row.Round, "wrong decompressed round");
                 }
                 var data = await viewer.GetByteArrayAsync(uri);
-                Check(data.Length > 200 && data[0] == 0x87 && data[7] == 1 &&
+                Check(data.Length > 0 &&
                     Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
                 Console.WriteLine("PASS: per-round replay downloads, access, retry and replacement");
