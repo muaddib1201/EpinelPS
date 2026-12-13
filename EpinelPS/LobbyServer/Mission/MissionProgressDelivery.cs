@@ -89,11 +89,28 @@ internal static class MissionProgressDelivery
         }
     }
 
+    // Only for already persisted queues. FlushQueued locks each user separately;
+    // a restart before the final save replays the same SQLite trigger identities.
+    internal static void FlushBatch(IEnumerable<User> users)
+    {
+        bool delivered = false;
+        foreach (var user in users)
+            delivered |= FlushQueued(user, save: false);
+        if (!delivered) return;
+        try { JsonDb.Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // SQLite has committed. The on-disk queue is safe to replay on restart.
+            Logging.WriteLine($"Mission queue cleanup could not be saved: {ex.Message}", LogType.Warning);
+        }
+    }
+
     internal static void RecoverAll(DateTime now)
     {
-        foreach (var user in JsonDb.Instance.Users.ToArray())
+        var users = JsonDb.Instance.Users.ToArray();
+        FlushBatch(users);
+        foreach (var user in users)
         {
-            Flush(user);
             Lostsector.LostSectorMissionProgress.Recover(user);
             if (user.ShopMissionHistoryRepaired) continue;
             Apply(user, () =>

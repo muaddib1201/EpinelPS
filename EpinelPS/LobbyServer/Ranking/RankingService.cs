@@ -293,6 +293,7 @@ internal static class RankingService
         for (int attempt = 0; ; attempt++)
         {
             var snapshots = Capture();
+            User[] playersToNotify;
             lock (JsonDb.SaveLock)
             {
                 if (JsonDb.GetUser(requester.ID) != requester) throw new UnauthorizedAccessException("The account was reloaded.");
@@ -377,9 +378,14 @@ internal static class RankingService
                     }
                     throw;
                 }
+
+                // A lobby read can overlap an unfinished NPC daily batch. Its worker owns
+                // delivery (even for paused NPCs) and persists the batch before flushing.
+                // Keep all winners above, but never drain NPC queues on the request thread.
+                playersToNotify = snapshots.Select(s => s.Owner)
+                    .Where(u => u.ManagedNpc == null && u.PendingMissionTriggers.Count != 0).ToArray();
             }
-            // The milestone, its mail and its notification outbox are now durable.
-            foreach (var snapshot in snapshots.Where(s => s.Owner.PendingMissionTriggers.Count > 0)) MissionProgressDelivery.Flush(snapshot.Owner);
+            MissionProgressDelivery.FlushBatch(playersToNotify);
             return snapshots;
         }
     }

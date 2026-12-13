@@ -314,6 +314,24 @@ await Test("overview achievements and museum profiles include current Synchro te
     Check((await MuseumTotal(self)).RankingList.Single().User.TeamCombat==236&&(await MuseumHall(self,1)).RankingList.Single().User.TeamCombat==236,"museum detail profiles lost team combat");
     Check((await Board(self,0)).RankingList.Single().User.TeamCombat==236&&(await Board(self,5)).RankingList.Single().User.TeamCombat==236,"campaign or tower detail lost team combat");
 }));
+await Test("one failed player notification does not block later players or duplicate receipts", async () =>
+{
+    Targets(true);
+    Add(self, 1, 1);
+    Add(9802, 1, 11);
+    using var db = GameContext.CreateNew();
+    db.Database.ExecuteSqlRaw("CREATE TRIGGER fail_first_player BEFORE INSERT ON Triggers WHEN NEW.UserId=9801 BEGIN SELECT RAISE(ABORT,'injected delivery failure'); END");
+    try { await Achievements(self); }
+    finally { db.Database.ExecuteSqlRaw("DROP TRIGGER fail_first_player"); }
+    property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(jsonPath))!);
+    int retry = Player(self).PendingMissionTriggers.Count;
+    int delivered = db.Triggers.Count(t => t.UserId == 9802);
+    Check(retry > 0 && delivered > 0 && Player(9802).PendingMissionTriggers.Count == 0, "wrong saved queues after partial delivery");
+    await Achievements(self);
+    await Achievements(self);
+    Check(Player(self).PendingMissionTriggers.Count == 0 && db.Triggers.Count(t => t.UserId == self) == retry &&
+        db.Triggers.Count(t => t.UserId == 9802) == delivered, "retry lost or duplicated player progress");
+});
 await Test("lobby ranking leaves the NPC outbox to durable background delivery", async () =>
 {
     Targets(true);
@@ -328,6 +346,7 @@ await Test("lobby ranking leaves the NPC outbox to durable background delivery",
         db.Users.Add(new GameUser { ID = id, Nickname = "Rank" + id });
     }
     db.SaveChanges();
+    foreach (var user in state.Users) user.ShopMissionHistoryRepaired = true;
     foreach (var npc in state.Users.Skip(1))
     {
         npc.ManagedNpc = new();
@@ -347,6 +366,7 @@ await Test("lobby ranking leaves the NPC outbox to durable background delivery",
     Check(Player(self).PendingMissionTriggers.Count == 0 && db.Triggers.Any(t => t.UserId == self),
         "player ranking notifications must be delivered immediately");
     Check(!db.Triggers.Any(t => t.UserId != self), "lobby request synchronously drained NPC mission queues");
+    Check(timer.Elapsed < TimeSpan.FromSeconds(5), "lobby stalled with an NPC backlog");
     string checkpoint = File.ReadAllText(jsonPath);
     property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(checkpoint)!);
     var queued = State().Users.Skip(1).SelectMany(u => u.PendingMissionTriggers).ToArray();
@@ -356,11 +376,21 @@ await Test("lobby ranking leaves the NPC outbox to durable background delivery",
     await Board(self, 2);
     Check(!db.Triggers.Any(t => t.UserId != self) && File.ReadAllText(jsonPath) == checkpoint,
         "repeated ranking read processed NPC work or rewrote the save");
-    await ManagedNpcService.TickAsync(DateTime.UtcNow);
+    var delivery = ManagedNpcService.TickAsync(DateTime.UtcNow);
+    timer.Restart();
+    try
+    {
+        await Send<ResUpdateRankingServerReward>(self, "updateserverreward", new ReqUpdateRankingServerReward());
+        timer.Stop();
+        Console.WriteLine($"Lobby ranking during background recovery: {timer.ElapsedMilliseconds} ms");
+        Check(timer.Elapsed < TimeSpan.FromSeconds(5), "lobby stalled behind background delivery");
+    }
+    finally { await delivery; }
     Check(db.Triggers.Count(t => t.UserId != self) == queued.Length, "background delivery missed a trigger");
     // Simulate a restart after SQLite delivery but before the queue cleanup reached disk.
     property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(checkpoint)!);
-    await ManagedNpcService.TickAsync(DateTime.UtcNow);
+    typeof(User).Assembly.GetType("EpinelPS.LobbyServer.Mission.MissionProgressDelivery")!
+        .GetMethod("RecoverAll", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [DateTime.UtcNow]);
     Check(db.Triggers.Count(t => t.UserId != self) == queued.Length, "recovery duplicated NPC progress");
     Check(JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(jsonPath))!.Users.All(u => u.PendingMissionTriggers.Count == 0),
         "background delivery did not persist the empty queues");
