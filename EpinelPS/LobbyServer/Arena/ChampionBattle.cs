@@ -31,7 +31,7 @@ internal sealed partial class ChampionBattle
 
     sealed class Team
     {
-        public int Alive = 5, Energy, Step, NextBurst, FullUntil, Cycles, ExtraDuration;
+        public int Alive = 5, Energy, Step, NextBurst, Cycles, ExtraDuration;
     }
 
     sealed class Fighter(int index, CupUnit data, CharacterRecord row, CharacterShotRecord shot)
@@ -42,10 +42,12 @@ internal sealed partial class ChampionBattle
         public readonly CharacterShotRecord BaseShot = shot;
         public CharacterShotRecord Shot = shot;
         public int Hp = data.Hp, MaxHp = data.Hp, Ammo = Math.Max(1, shot.MaxAmmo), Rpm = Math.Max(60, shot.RateOfFire);
-        public int Next, Cooldown, Shots, Hits, Stun, BurstCount;
+        public int Next, Cooldown, Shots, Stun, BurstCount;
         public int BarrierId, Shield, Cover = data.Hp / 2, Decoy, DecoyUntil;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
         public int MarkedUntil, MarkLimit, MarkDamage;
+        public CharacterSkillRecord? LockOn;
+        public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
         public readonly Dictionary<T,List<FunctionRecord>> Passives = [];

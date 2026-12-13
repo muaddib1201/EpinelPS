@@ -116,6 +116,11 @@ internal sealed partial class ChampionBattle
                 break;
             case F.RemoveFunctionGroup: Remove(v, value); break;
             case F.FunctionOverlapChange:
+                if (v.Buffs.TryGetValue(value, out var selected))
+                {
+                    Buff(selected.Source,v,selected.Row,(int)selected.Row.FunctionValue,selected.Stacks+f.FullCount);
+                    break;
+                }
                 foreach (var b in v.Buffs.Values.Where(x => x.Cap > 1 && x.Row.Buff == BuffType.Buff).ToArray())
                     if (b.Stacks < b.Cap && value is >= -100 and <= 100)
                         Buff(b.Source, v, b.Row, (int)b.Row.FunctionValue, b.Stacks + value);

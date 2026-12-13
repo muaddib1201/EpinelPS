@@ -36,7 +36,13 @@ internal sealed partial class ChampionBattle
 
     void Repeat(Fighter u, FunctionRecord f) => Later(Math.Max(50, f.TimingTriggerValue * 10), () =>
     {
-        if (u.Hp > 0) Apply(u, f, u);
+        if (u.Hp > 0 && u.Stun <= now)
+        {
+            if (u.LockOn != null && f.StatusTriggerType == S.IsCharging && f.ConnectedFunction.Length != 0 &&
+                f.TimingTriggerValue == u.LockOn.SkillValueData[2].SkillValue && u.ReloadUntil <= now)
+                LockTarget(u,u.LockOn);
+            Apply(u, f, u);
+        }
         Repeat(u, f);
     });
 
@@ -139,7 +145,13 @@ internal sealed partial class ChampionBattle
             S.IsNotHaveCover => x.Cover == 0,
             S.IsCaster => x == u,
             S.IsCheckPosition => x.Index % 5 + 1 == id,
-            S.IsFullCharge => x.Shot.ChargeTime > 0,
+            S.IsCharging => x.Shot.ChargeTime > 0 && x.ReloadUntil <= now && x.Next > now,
+            S.IsFullCharge => x.Shot.ChargeTime > 0 && x.Next <= now,
+            S.IsCheckTarget => id == 2 && x.Side != u.Side,
+            S.IsCheckNotTarget => id == 2 && x.Side == u.Side,
+            S.IsDefUnder => Defense(x) <= id,
+            S.IsFunctionTypeOffCheck => (uint)id < (uint)x.Stats.Length && !x.Has((F)id),
+            S.IsCheckMonsterExcludeNoneType => teams[1-u.Side].Alive == id,
             S.IsCheckCharacter or S.IsCharacter => x.Row.NameCode == id || x.Row.ResourceId == id,
             _ => false
         };
@@ -168,7 +180,13 @@ internal sealed partial class ChampionBattle
             {
                 if (v.Hp == 0 && f.FunctionType != F.Resurrection && f.TimingTriggerType != T.OnDead) return;
                 if (!Condition(u,v,f.StatusTriggerType,f.StatusTriggerStandard,f.StatusTriggerValue) ||
-                    !Condition(u,v,f.StatusTrigger2Type,f.StatusTrigger2Standard,f.StatusTrigger2Value)) return;
+                    !(f.StatusTrigger2Type switch
+                    {
+                        S.IsCheckFunctionOverlap => u.Stacks((int)f.StatusTriggerValue) == f.StatusTrigger2Value,
+                        S.IsCheckFunctionOverlapUnder => u.Stacks((int)f.StatusTriggerValue) <= f.StatusTrigger2Value,
+                        S.IsCheckFunctionOverlapUp => u.Stacks((int)f.StatusTriggerValue) >= f.StatusTrigger2Value,
+                        _ => Condition(u,v,f.StatusTrigger2Type,f.StatusTrigger2Standard,f.StatusTrigger2Value)
+                    })) return;
                 if (v.Side != u.Side && f.Buff == BuffType.DeBuff && v.Has(F.DebuffImmune)) return;
                 if (f.LimitValue > 0 && u.Uses.GetValueOrDefault(f.Id) >= f.LimitValue) return;
                 applied = true;
@@ -186,7 +204,11 @@ internal sealed partial class ChampionBattle
             }
             else if (f.FunctionTarget is FunctionTarget.Target or FunctionTarget.TargetCover)
             {
-                if ((target ?? Target(u)) is { } t) One(t);
+                if (u.LockOn != null && f.StatusTriggerType == S.IsFunctionOn && target == u && u.Locked.Count > 0)
+                {
+                    foreach (var locked in u.Locked) One(locked);
+                }
+                else if ((target ?? Target(u)) is { } t) One(t);
             }
             else One(u);
 

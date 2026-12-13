@@ -21,7 +21,11 @@ internal sealed partial class ChampionBattle
         if (u.Shot.ChargeTime > 0)
         {
             int charge = u.Shot.ChargeTime;
-            if (u.Has(F.FixStatChargeTime)) charge = Math.Abs(u.Stat(F.FixStatChargeTime)-100000);
+            if (u.Has(F.FixStatChargeTime))
+            {
+                int fixedCharge = u.Stat(F.FixStatChargeTime)-100000;
+                charge = fixedCharge < 0 ? -fixedCharge : u.LockOn != null ? charge+fixedCharge : fixedCharge;
+            }
             charge += Percent(charge, u.Stat(F.StatChargeTime));
             interval = Math.Max(50, charge * 10) + (first ? 200 : 100);
         }
@@ -78,6 +82,7 @@ internal sealed partial class ChampionBattle
         {
             Trigger(u,T.OnFullCharge,v);
             Trigger(u,T.OnFullChargeNum,v);
+            if (u.LockOn != null) ReleaseLocks(u,u.LockOn);
             Trigger(u,T.OnFullChargeShot,v);
             Trigger(u,T.OnFullChargeShotNum,v);
         }
@@ -112,6 +117,7 @@ internal sealed partial class ChampionBattle
                 contacts++;
                 x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Attack(u)*ratio,1,int.MaxValue));
                 if (x.Cover == 0) Log(CupAction.CoverBreak,u,x);
+                Trigger(x,T.OnCoverHurtRatio,u);
             }
             Hit(u,x,ratio,crit ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),pellets);
         }
@@ -145,7 +151,8 @@ internal sealed partial class ChampionBattle
         }
         else
         {
-            u.Rpm = Math.Clamp(u.Rpm + s.RateOfFireChangePershot,60,Math.Max(u.Rpm,s.EndRateOfFire));
+            int maxRate = s.EndRateOfFire + Percent(s.EndRateOfFire,u.Stat(F.StatEndRateOfFire));
+            u.Rpm = Math.Clamp(u.Rpm + s.RateOfFireChangePershot + u.Stat(F.StatRateOfFirePerShot),60,Math.Max(u.Rpm,maxRate));
             u.Next = now + Interval(u,false);
         }
     }
@@ -176,6 +183,8 @@ internal sealed partial class ChampionBattle
         int atk = Attack(u);
         double damage = Math.Max(1, atk - (ignore ? 0 : Defense(v))) * ratio;
         if (teams[u.Side].Step == 4) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
+        if (normal && (u.Has(F.StatPenetration) || u.Shot.Penetration > 0))
+            damage *= 1+u.Stat(F.PenetrationDamage)/10000d;
         if (ignore) damage *= 1+u.Stat(F.DefIgnoreDamageRatio)/10000d;
         if (normal) damage *= 1+u.Stat(F.NormalDamageRatioChange)/10000d;
         int element = u.Row.ElementId.FirstOrDefault()/100000;
@@ -193,7 +202,7 @@ internal sealed partial class ChampionBattle
         }
         if (v.Shield > 0)
         {
-            int absorb = Math.Min(v.Shield, amount);
+            int absorb = Math.Min(v.Shield, Math.Max(0,amount+Percent(amount,u.Stat(F.BarrierDamage))));
             amount -= absorb;
             var pool = v.BarrierId;
             foreach (var ally in units)
@@ -246,7 +255,6 @@ internal sealed partial class ChampionBattle
         ExpireAfter(v,DurationType.Hits);
         if (kind is CupAction.Hit or CupAction.Critical or CupAction.Skill)
         {
-            v.Hits += hits;
             Trigger(v,T.OnHurtCount,u,count:hits);
             for (int i=0;i<hits;i++) Trigger(v,T.OnHurtRatio,u);
         }

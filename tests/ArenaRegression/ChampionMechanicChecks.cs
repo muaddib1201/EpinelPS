@@ -78,6 +78,10 @@ internal static class ChampionMechanicChecks
             ChampionBattle.RecoverTraining(original,stats,Cp(5)) == null,
             "legacy CP recovers only unambiguous skill levels");
 
+        var snow = Fight([471,80,111,12,101]);
+        Check(snow.Events.Any(e=>e.Kind==CupAction.Skill && e.Source==0 && e.Ms>=1200) &&
+              !snow.Events.Any(e=>e.Kind==CupAction.Skill && e.Source==0 && e.Ms==0),
+              "Heavy Arms locks during charge and fires on release");
         var observed = new HashSet<CupAction>();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var id in playable.Keys)

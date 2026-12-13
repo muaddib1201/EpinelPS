@@ -53,7 +53,6 @@ internal sealed partial class ChampionBattle
                 team.Energy = 0;
                 int length = Math.Clamp(u.Row.BurstDuration*10 + team.ExtraDuration,100,Limit);
                 team.ExtraDuration = 0;
-                team.FullUntil = now + length;
                 Log(CupAction.FullBurst,u,u,length);
                 Later(length, () =>
                 {
@@ -126,6 +125,12 @@ internal sealed partial class ChampionBattle
         }
         Trigger(u,T.OnSkillUse,focus,skill.Id/100);
         var type = skill.SkillType;
+        if (type == K.TargetingSequentialAttack)
+        {
+            // This skill installs the targeting system. Fire only on charge release.
+            u.LockOn = skill;
+            return;
+        }
         int count = type switch
         {
             K.InstantAll or K.InstantAllParts or K.InstantCircle or K.InstantCircleSeparate or K.InstantArea => 5,
@@ -165,8 +170,8 @@ internal sealed partial class ChampionBattle
                 if (shared) targets = units.Where(v => v.Side != u.Side && v.Hp > 0).ToArray();
                 foreach (var v in targets) Strike(v,shared ? ratio/targets.Length : ratio);
                 break;
-            case K.InstantSequentialAttack: case K.TargetingSequentialAttack:
-                int strikes = type == K.TargetingSequentialAttack ? Math.Max(1,u.Stacks(V(1))) : V(1) + u.Stacks(V(4));
+            case K.InstantSequentialAttack:
+                int strikes = V(1) + u.Stacks(V(4));
                 void Sequence()
                 {
                     if (Select(u,skill,focus,1).FirstOrDefault() is { } v)
@@ -247,6 +252,41 @@ internal sealed partial class ChampionBattle
                 break;
         }
         Effects(skill.AfterUseFunctionIdList,main);
+    }
+
+    void LockTarget(Fighter u, CharacterSkillRecord skill)
+    {
+        if (u.Locked.Count >= skill.SkillValueData[3].SkillValue + u.Stat(F.ChangeMaxTargetingCount)) return;
+        var target = units.FirstOrDefault(v => v.Side != u.Side && v.Hp > 0 && !u.Locked.Contains(v));
+        if (target == null) return;
+        u.Locked.Add(target);
+        foreach (int id in skill.BeforeHurtFunctionIdList) ApplyId(u,id,target);
+    }
+
+    void ReleaseLocks(Fighter u, CharacterSkillRecord skill)
+    {
+        int group = (int)skill.SkillValueData[1].SkillValue;
+        int shots = u.Stacks(group);
+        var enemies = u.Locked.Where(x=>x.Hp>0).ToArray();
+        var ratio = skill.SkillValueData[0].SkillValue / 10000d * (1 + u.Stat(F.InstantSequentialAttackDamageRatio)/10000d);
+        int spacing = Math.Clamp((int)skill.SkillValueData[2].SkillValue*10,10,1000);
+        for (int i=0; i<shots && enemies.Length>0; i++)
+        {
+            var victim = enemies[i%enemies.Length];
+            void Shoot()
+            {
+                if (u.Hp == 0 || victim.Hp == 0) return;
+                Hit(u,victim,ratio,CupAction.Skill);
+                Charge(u,1);
+            }
+            if (i == 0) Shoot();
+            else Later(i*spacing,Shoot);
+        }
+        foreach (var v in u.Locked)
+        foreach (var id in skill.BeforeHurtFunctionIdList)
+            if (GameData.Instance.FunctionRecords.TryGetValue(id,out var f)) Remove(v,Group(f));
+        u.Locked.Clear();
+        Remove(u,group);
     }
 
     void Detonate(Fighter v)
