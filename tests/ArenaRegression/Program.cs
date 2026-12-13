@@ -92,6 +92,7 @@ typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPub
 await GameDataInitializer.InitializeGameData(new Progress<double>());
 string save = Path.Combine(AppContext.BaseDirectory, "db.json");
 bool restarting = args.Contains("--verify-saved");
+if (!restarting) ChampionMechanicChecks.Run(data);
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo()));
 var stateProperty = typeof(User).Assembly.GetType("EpinelPS.Database.JsonDb")!.GetProperty("Instance")!;
 CoreInfo State() => (CoreInfo)stateProperty.GetValue(null)!;
