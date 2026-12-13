@@ -100,8 +100,14 @@ public static class EventScheduleService
     {
         if (deadlines.TryGetValue(rootEventId, out var value))
             return value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
-        // Existing MARIA-n official schedule. Explicit administration settings take precedence.
-        return rootEventId == 83500 ? new DateTime(2026, 11, 18, 19, 59, 59, DateTimeKind.Utc) : null;
+        // Official deadlines apply only when there is no explicit admin override.
+        return rootEventId switch
+        {
+            83500 => new DateTime(2026, 11, 18, 19, 59, 59, DateTimeKind.Utc), // MARIA-n
+            // A.C.P.U.! HO HO HOLD IT! ends Dec 31 at 04:59:59 UTC+9 (nikke.hotcool.tw/News_detail-251).
+            83600 => new DateTime(2026, 12, 30, 19, 59, 59, DateTimeKind.Utc),
+            _ => null
+        };
     }
 
     public static DateTime? GetFixedEndUtc(CoreInfo state, int eventId) => CreateSnapshot(state).GetFixedEndUtc(eventId);

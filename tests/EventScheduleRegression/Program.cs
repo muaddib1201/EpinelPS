@@ -55,6 +55,44 @@ int passed = 0, failed = 0;
 var banner = data.LobbyPrivateBannerTable[bannerId];
 Check(banner.EventId == rootEvent && banner.PrivateBannerResource == "btn_event_enter_marian", "MARIA-n fixture changed");
 
+await Test("A.C.P.U.! HO HO HOLD IT! counts down to the official deadline and stays closed after expiry", async () =>
+{
+    const int acpuBanner = 10127, acpu = 83600;
+    int[] events = [acpu, 40127, 40128, 60127, 83601, 83602, 83603];
+    var end = new DateTimeOffset(2026, 12, 31, 4, 59, 59, TimeSpan.FromHours(9)).UtcDateTime;
+    var originalTime = clock.GetUtcNow();
+    var personal = user.LobbyPrivateBannerIds;
+    Check(data.LobbyPrivateBannerTable[acpuBanner].EventId == acpu, "A.C.P.U. banner changed");
+    try
+    {
+        user.LobbyPrivateBannerIds = [acpuBanner];
+        foreach (var now in new[] { end.AddDays(-17).AddHours(-12), end.AddSeconds(-1), end, end.AddDays(1) })
+        {
+            clock.Set(now);
+            var list = await List();
+            var joined = await Joined();
+            foreach (var records in new[] { list.EventList.AsEnumerable(), joined.EventWithJoinData.Select(x => x.EventData) })
+            foreach (int id in events)
+            {
+                var entry = records.SingleOrDefault(e => e.Id == id);
+                Check(now < end ? entry?.EventEndDate == end.Ticks && entry.EventDisableDate == end.Ticks : entry == null,
+                    $"incorrect A.C.P.U. countdown for {id} at {now:O}");
+            }
+        }
+        await WithDeadlines(new() { [acpu] = end.AddDays(2) }, async () =>
+        {
+            var list = await List();
+            Check(list.EventList.Single(e => e.Id == 83601).EventEndDate == end.AddDays(2).Ticks,
+                "explicit admin extension did not reach the drift minigame");
+        });
+    }
+    finally
+    {
+        user.LobbyPrivateBannerIds = personal;
+        clock.Set(originalTime.UtcDateTime);
+    }
+});
+
 await Test("empty lobby skips the missing Sky sprite table while retaining both Snow pickups", async () =>
 {
     var banners = data.LobbyPrivateBannerTable.ToArray();
