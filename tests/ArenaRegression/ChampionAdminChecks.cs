@@ -187,7 +187,10 @@ internal static class ChampionAdminChecks
                     using var decoded = new MemoryStream();
                     inflater.CopyTo(decoded);
                     var raw = decoded.ToArray();
-                    Check(raw.Length > 200 && raw[0] == 0x97 && raw[1] == row.Round, "wrong decompressed round");
+                    var versionBytes = System.Text.Encoding.UTF8.GetBytes(EpinelPS.Utils.GameConfig.Root.TargetVersion);
+                    Check(raw.Length > 200 && raw[0] == 0x98 && raw[1] == 0xa0 + versionBytes.Length &&
+                        raw.Skip(2).Take(versionBytes.Length).SequenceEqual(versionBytes) &&
+                        raw[2 + versionBytes.Length] == row.Round, "wrong version or round");
                 }
                 var data = await viewer.GetByteArrayAsync(uri);
                 Check(data.Length > 0 &&
@@ -201,6 +204,7 @@ internal static class ChampionAdminChecks
                 http.DefaultRequestHeaders.Authorization = null;
                 Check(await Change("Round", csrf) == 401, "layout without login");
                 http.DefaultRequestHeaders.Authorization = auth;
+                Check(await Change(string.Join(",", Enumerable.Repeat("Nil", 16)), csrf) == 409, "oversized array");
                 Check(await Change("Round,Round", csrf) == 409 && await Change("Unknown", csrf) == 409, "unsafe layout");
                 Check(await Change("IsRedWin, Round", csrf) == 302 && await Change("Round", csrf) == 409, "layout stale write");
                 using var switched = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),

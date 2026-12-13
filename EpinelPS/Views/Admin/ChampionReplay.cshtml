@@ -84,6 +84,26 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
 <input type="range" id="seek" min="0" max="@fight.Duration" step="1" value="0" aria-label="回放进度"/>
 <div class="line"><b>战斗记录</b><select id="filter" aria-label="事件筛选"><option value="key">关键节点</option><option value="all">全部事件</option></select></div>
 <div id="timeline"></div>
+<details style="margin:16px 0">
+    <summary style="cursor:pointer">全局统计 · @(Model.Preview ? "重新模拟" : "已保存战斗")</summary>
+    <div style="overflow:auto">
+    <table style="width:100%;text-align:right;white-space:nowrap">
+        <thead><tr><th style="text-align:left">队伍 / 角色</th><th>造成伤害</th><th>承受伤害</th><th>治疗量</th><th>爆裂次数</th></tr></thead>
+        <tbody>
+        @for (int n = 0; n < fight.Units.Length; n++)
+        {
+            var hits = fight.Events.Where(e => e.Kind is CupAction.Hit or CupAction.Critical or CupAction.Skill or CupAction.Counter);
+            <tr><td style="text-align:left">@(n < 5 ? Model.Red : Model.Blue) · @Model.Names[n]</td>
+                <td>@hits.Where(e => e.Source == n).Sum(e => (long)e.Amount).ToString("N0")</td>
+                <td>@hits.Where(e => e.Target == n).Sum(e => (long)e.Amount).ToString("N0")</td>
+                <td>@fight.Events.Where(e => e.Source == n && e.Kind == CupAction.Heal).Sum(e => (long)e.Amount).ToString("N0")</td>
+                <td>@fight.Events.Count(e => e.Source == n && e.Kind == CupAction.Burst)</td></tr>
+        }
+        </tbody>
+    </table>
+    </div>
+    <small>按整局事件汇总。伤害不含护盾吸收和自身生命消耗。</small>
+</details>
 </article>
 <footer>本地模拟 v@(fight.Version) · @fight.Events.Count 条事件 · 同时刻的动作按记录顺序处理。超时依次比较存活人数、剩余生命比例总和，仍相同则按种子决胜。</footer>
 @if (fight.RedWon == Model.OriginalRedWon)
@@ -104,7 +124,7 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
             <input type="hidden" name="revision" value="@revision" />
             <h2>第 @fight.Round 局 · 回放数组顺序</h2>
             <p>版本 @revision.ToString("N").Substring(0,8) · 此版本已生成 @ViewData["Hits"] 次</p>
-            <label>可用字段按默认顺序为 Round,Level,Seed,Duration,IsRedWin,Units,Events。可删减或重排，不能重复。
+            <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion。最多 15 项，可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、False、Nil。
             <input style="display:block;width:100%;padding:8px;margin:10px 0" name="order" required maxlength="120" value="@ViewData["Order"]" /></label>
             <button type="submit">应用到下次下载</button>
             <small>只改本局，地址保持不变。刷新查看次数。重新开启整场测试会重置所有排列。</small>

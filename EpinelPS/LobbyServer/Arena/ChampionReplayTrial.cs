@@ -15,7 +15,7 @@ internal sealed class ChampionReplayTrial
     private readonly Uri origin;
     private readonly int[] downloads = new int[5];
     private readonly CupReplayPage selected;
-    public const string DefaultOrder = "Round,Level,Seed,Duration,IsRedWin,Units,Events";
+    public const string DefaultOrder = "ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events";
     private sealed record Layout(string Order, Guid Revision)
     {
         public int Hits;
@@ -33,8 +33,9 @@ internal sealed class ChampionReplayTrial
     {
         if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > 120) return false;
         var fields = order.Split(',', StringSplitOptions.TrimEntries);
-        var allowed = DefaultOrder.Split(',');
-        if (fields.Any(f => !allowed.Contains(f)) || fields.Distinct().Count() != fields.Length) return false;
+        var allowed = (DefaultOrder + ",StaticVersion,EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,False,Nil").Split(',');
+        if (fields.Length > 15) return false;
+        if (fields.Any(f => !allowed.Contains(f)) || fields.GroupBy(x => x).Any(g => g.Count() > 1 && !g.Key.StartsWith("Empty") && g.Key is not ("Zero" or "False" or "Nil"))) return false;
         ref var slot = ref t.layouts[round - 1];
         var before = Volatile.Read(ref slot);
         var next = new Layout(string.Join(",", fields), Guid.NewGuid());
@@ -124,12 +125,30 @@ internal sealed class ChampionReplayTrial
             if (n is >= 0 and <= 127) Tag((byte)n);
             else { Tag(0xd2); Word(unchecked((uint)n)); }
         }
+        void Text(string value)
+        {
+            var utf8 = System.Text.Encoding.UTF8.GetBytes(value);
+            if (utf8.Length < 32) Tag((byte)(0xa0 + utf8.Length));
+            else if (utf8.Length < 256) { Tag(0xd9); Tag((byte)utf8.Length); }
+            else { Tag(0xdb); Word((uint)utf8.Length); }
+            stream.Write(utf8);
+        }
         var fields = order.Split(',');
         Tag((byte)(0x90 + fields.Length));
         foreach (string field in fields)
         {
             switch (field)
             {
+                // The formatter reads a string first. Its meaning remains unverified.
+                case "ClientVersion": Text(GameConfig.Root.TargetVersion); break;
+                case "StaticVersion": Text(GameConfig.Root.StaticDataMpk.Version); break;
+                case "EmptyString": Text(""); break;
+                case "EmptyArray": Tag(0x90); break;
+                case "EmptyMap": Tag(0x80); break;
+                case "EmptyBinary": Tag(0xc4); Tag(0); break;
+                case "Zero": Number(0); break;
+                case "False": Tag(0xc2); break;
+                case "Nil": Tag(0xc0); break;
                 case "Round": Number(f.Round); break;
                 case "Level": Number(f.Level); break;
                 case "Seed": Tag(0xce); Word(f.Seed); break;
