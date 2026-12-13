@@ -125,7 +125,9 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
             <h2>第 @fight.Round 局 · 回放数组顺序</h2>
             <p>版本 @revision.ToString("N").Substring(0,8) · 此版本已生成 @ViewData["Hits"] 次</p>
             <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion。最多 15 项，可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、False、Nil。
-            <input style="display:block;width:100%;padding:8px;margin:10px 0" name="order" required maxlength="120" value="@ViewData["Order"]" /></label>
+            <input style="display:block;width:100%;padding:8px;margin:10px 0" name="order" required maxlength="384" value="@ViewData["Order"]" /></label>
+            <p>第五项可用 Transporter(RedTeam+BlueTeam+Level+Seed+Round)。括号内用加号分隔，最多 15 项。两队按站位排列，每队五人。字段含义和顺序待验证。</p>
+            <button type="button" onclick="this.form.elements.order.value='ClientVersion,StaticVersion,Round,EmptyString,Transporter(RedTeam+BlueTeam+Level+Seed+Round),EmptyArray,EmptyString,Units,Duration'">填入双方阵容候选</button>
             <button type="submit">应用到下次下载</button>
             <small>只改本局，地址保持不变。刷新查看次数。重新开启整场测试会重置所有排列。</small>
         </form>

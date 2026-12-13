@@ -16,6 +16,18 @@ internal sealed class ChampionReplayTrial
     private readonly int[] downloads = new int[5];
     private readonly CupReplayPage selected;
     public const string DefaultOrder = "ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events";
+    // A diagnostic candidate only. The client confirmed the container, not its field order.
+    private const string Inner = "RedTeam,BlueTeam,Level,Seed,Round,Units,Duration,ClientVersion,StaticVersion";
+    private const string Constants = "EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,False,Nil";
+    private static bool Valid(string[] fields, string names)
+    {
+        var repeatable = Constants.Split(',');
+        var allowed = names.Split(',');
+        var seen = new HashSet<string>();
+        return fields.Length is > 0 and <= 15 && fields.All(f =>
+            repeatable.Contains(f) || (allowed.Contains(f) && seen.Add(f)));
+    }
+
     private sealed record Layout(string Order, Guid Revision)
     {
         public int Hits;
@@ -31,11 +43,18 @@ internal sealed class ChampionReplayTrial
 
     public static bool Switch(string id, int round, Guid revision, string order)
     {
-        if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > 120) return false;
+        if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > 384) return false;
         var fields = order.Split(',', StringSplitOptions.TrimEntries);
-        var allowed = (DefaultOrder + ",StaticVersion,EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,False,Nil").Split(',');
-        if (fields.Length > 15) return false;
-        if (fields.Any(f => !allowed.Contains(f)) || fields.GroupBy(x => x).Any(g => g.Count() > 1 && !g.Key.StartsWith("Empty") && g.Key is not ("Zero" or "False" or "Nil"))) return false;
+        if (fields.Length >= 5 && fields[4].StartsWith("Transporter(", StringComparison.Ordinal) && fields[4].EndsWith(')'))
+        {
+            var inner = fields[4][12..^1].Split('+', StringSplitOptions.TrimEntries);
+            if (!Valid(inner, Inner)) return false;
+            fields[4] = "Transporter(" + string.Join("+", inner) + ")";
+            var outer = (string[])fields.Clone();
+            outer[4] = "Transporter";
+            if (!Valid(outer, DefaultOrder + ",StaticVersion,Transporter")) return false;
+        }
+        else if (!Valid(fields, DefaultOrder + ",StaticVersion")) return false;
         ref var slot = ref t.layouts[round - 1];
         var before = Volatile.Read(ref slot);
         var next = new Layout(string.Join(",", fields), Guid.NewGuid());
@@ -133,9 +152,12 @@ internal sealed class ChampionReplayTrial
             else { Tag(0xdb); Word((uint)utf8.Length); }
             stream.Write(utf8);
         }
-        var fields = order.Split(',');
-        Tag((byte)(0x90 + fields.Length));
-        foreach (string field in fields)
+        void WriteArray(string[] fields)
+        {
+            Tag((byte)(0x90 + fields.Length));
+            foreach (var field in fields) WriteField(field);
+        }
+        void WriteField(string field)
         {
             switch (field)
             {
@@ -154,9 +176,16 @@ internal sealed class ChampionReplayTrial
                 case "Seed": Tag(0xce); Word(f.Seed); break;
                 case "Duration": Number(f.Duration); break;
                 case "IsRedWin": Tag(f.RedWon ? (byte)0xc3 : (byte)0xc2); break;
+                case var slot when slot.StartsWith("Transporter(", StringComparison.Ordinal):
+                    WriteArray(slot[12..^1].Split('+'));
+                    break;
+                case "RedTeam":
+                case "BlueTeam":
                 case "Units":
-                    Tag(0xdd); Word((uint)f.Units.Length);
-                    foreach (var u in f.Units)
+                    int offset = field == "BlueTeam" ? 5 : 0;
+                    int count = field == "Units" ? f.Units.Length : 5;
+                    Tag(0xdd); Word((uint)count);
+                    foreach (var u in f.Units.Skip(offset).Take(count))
                     {
                         Tag(0x9a);
                         Number(u.Tid); Number(u.Costume); Number(u.Power); Number(u.Burst); Number(u.Hp);
@@ -174,5 +203,6 @@ internal sealed class ChampionReplayTrial
                 default: throw new InvalidDataException("Unknown replay field");
             }
         }
+        WriteArray(order.Split(','));
     }
 }

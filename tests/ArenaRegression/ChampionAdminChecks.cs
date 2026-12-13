@@ -206,11 +206,43 @@ internal static class ChampionAdminChecks
                 http.DefaultRequestHeaders.Authorization = auth;
                 Check(await Change(string.Join(",", Enumerable.Repeat("Nil", 16)), csrf) == 409, "oversized array");
                 Check(await Change("Round,Round", csrf) == 409 && await Change("Unknown", csrf) == 409, "unsafe layout");
+                const string prefix = "ClientVersion,StaticVersion,Round,EmptyString,";
+                Check(await Change(prefix + "Transporter(RedTeam+RedTeam)", csrf) == 409 &&
+                    await Change("Transporter(Level)", csrf) == 409 &&
+                    await Change(prefix + "Transporter(Unknown)", csrf) == 409, "invalid nested layout");
                 Check(await Change("IsRedWin, Round", csrf) == 302 && await Change("Round", csrf) == 409, "layout stale write");
                 using var switched = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),
                     System.IO.Compression.CompressionMode.Decompress);
                 Check(switched.ReadByte() == 0x92 && switched.ReadByte() == (round.Winner == m.Red ? 0xc3 : 0xc2) &&
                     switched.ReadByte() == 1 && switched.ReadByte() == -1, "same URL did not reflect new order");
+                html = await http.GetStringAsync(route);
+                revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
+                Check(await Change("Zero,Zero,Zero,Zero,Transporter(RedTeam+BlueTeam+Round),EmptyArray", csrf) == 302, "nested switch");
+                using var nested = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),
+                    System.IO.Compression.CompressionMode.Decompress);
+                int Value()
+                {
+                    int tag = nested.ReadByte();
+                    if (tag is >= 0 and <= 127) return tag;
+                    Check(tag == 0xd2, "expected integer");
+                    var word = new byte[4];
+                    nested.ReadExactly(word);
+                    return System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(word);
+                }
+                Check(nested.ReadByte() == 0x96 && Value() + Value() + Value() + Value() == 0 &&
+                    nested.ReadByte() == 0x93, "transporter header");
+                var units = CupReplay.Unpack(round.Recording!).Units;
+                for (int iSlot = 0; iSlot < 10; iSlot++)
+                {
+                    if (iSlot % 5 == 0) Check(nested.ReadByte() == 0xdd && Value() + Value() + Value() == 0 &&
+                        Value() == 5, "team count");
+                    var unit = units[iSlot];
+                    Check(nested.ReadByte() == 0x9a && Value() == unit.Tid && Value() == unit.Costume &&
+                        Value() == unit.Power && Value() == unit.Burst && Value() == unit.Hp && Value() == unit.Attack &&
+                        Value() == unit.Defense && Value() == unit.Skill1 && Value() == unit.Skill2 && Value() == unit.Ultimate,
+                        "team slot or unit stats");
+                }
+                Check(Value() == 1 && nested.ReadByte() == 0x90 && nested.ReadByte() == -1, "nested boundary");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
                 Console.WriteLine("PASS: per-round replay downloads, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
