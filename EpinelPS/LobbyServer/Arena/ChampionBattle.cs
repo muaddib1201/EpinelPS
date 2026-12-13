@@ -65,15 +65,40 @@ internal sealed partial class ChampionBattle
         public int Ready = skill.SkillCooltime * 10;
     }
 
+    // Pre-recording lineups froze CP only. The old formula uses the weighted
+    // sum skill1 + skill2 + 2*ultimate. Only the extrema identify all three.
+    // Do not consult the current owner's upgrades or guess between tied grades.
+    internal static CupTraining? RecoverTraining(CharacterRecord row, CharacterStatRecord stats, int power)
+    {
+        CupTraining? found = null;
+        float crit = 1 + row.CriticalRatio / 10000f * (row.CriticalDamage / 10000f - 1);
+        for (int grade = 0; grade <= 10; grade++)
+        {
+            float core = 1 + grade * .02f;
+            float health = stats.LevelDefence * core * 100 + stats.LevelHp * core;
+            float baseValue = crit * (stats.LevelAttack * core) * 18 + health * .7f;
+            for (int weight=4; weight<=40; weight++)
+            {
+                // Conservative tolerance for the original float additions and rounding.
+                if (Math.Abs(baseValue * (1.3f + weight*.01f) / 100 - power) > .56f) continue;
+                if (found != null || weight is not (4 or 40)) return null;
+                int skill = weight/4;
+                found = new(grade,skill,skill,skill);
+            }
+        }
+        return found;
+    }
+
     static Fighter Create(int index, ChampionSlot slot, int level, GameData db, double correction)
     {
         var c = db.CharacterTable[slot.Tid];
         var s = db.characterStatTable.Values.First(x => x.Group == c.StatEnhanceId && x.Level == level);
         // Legacy lineups have power but no training snapshot. Estimate the common
         // stat multiplier from that saved power, never from today's character.
-        var t = slot.Training ?? new(0, 1, 1, 1);
+        var training = slot.Training ?? RecoverTraining(c,s,slot.Power);
+        var t = training ?? new(0, 1, 1, 1);
         double scale = 1 + t.Grade * .02;
-        if (slot.Training == null)
+        if (training == null)
         {
             double crit = 1 + c.CriticalRatio / 10000d * (c.CriticalDamage / 10000d - 1);
             double baseline = (crit * s.LevelAttack * 18 + (s.LevelDefence * 100d + s.LevelHp) * .7) * .0134;

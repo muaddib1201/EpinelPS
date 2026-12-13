@@ -46,7 +46,23 @@ internal static class ChampionMechanicChecks
             !noah.Events.Any(e=>e.Ms>immunity[0].Ms && e.Ms<immunity[0].Ms+3000 &&
             e.Target<5 && e.Kind is CupAction.Skill or CupAction.Critical or CupAction.Hit),
             "Noah absorbs a three-second enemy damage window");
+        // Record transitions for both a damage-sharing team and a steady front-lane duel.
         var biscuit = Fight([80,381,12,111,101],[80,12,101,271,300]);
+        foreach (var b in new[] { biscuit, Fight([80,381,300,12,101],[300,101,271,222,191]),
+            Fight([80,381,12,101,271],[101,300,222,191,271]) })
+        {
+            int hp = b.Units[0].Hp;
+            var changes = new List<string>();
+            foreach (var e in b.Events)
+            {
+                if (e.Target==0 && (e.Kind is CupAction.Critical or CupAction.Skill or CupAction.Hit or CupAction.Counter))
+                    hp -= e.Amount;
+                if (e.Target==0 && e.Kind==CupAction.Heal) hp += e.Amount;
+                if (e.Kind is CupAction.Immune or CupAction.Down)
+                    changes.Add($"{e.Ms}:{e.Kind} {e.Source}>{e.Target} hp={hp}");
+            }
+            Console.WriteLine("Biscuit trace " + string.Join(" ", changes));
+        }
         var protection = biscuit.Events.Where(e=>e.Kind==CupAction.Immune && e.Source==1).ToArray();
         Check(protection.Length is 1 or 2 && protection.All(e=>e.Amount==5000 &&
             db.CharacterTable[biscuit.Units[e.Target].Tid].Class==CharacterClassType.Defender), "Biscuit protects low-HP defenders at most twice");
