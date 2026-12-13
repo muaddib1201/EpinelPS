@@ -314,6 +314,57 @@ await Test("overview achievements and museum profiles include current Synchro te
     Check((await MuseumTotal(self)).RankingList.Single().User.TeamCombat==236&&(await MuseumHall(self,1)).RankingList.Single().User.TeamCombat==236,"museum detail profiles lost team combat");
     Check((await Board(self,0)).RankingList.Single().User.TeamCombat==236&&(await Board(self,5)).RankingList.Single().User.TeamCombat==236,"campaign or tower detail lost team combat");
 }));
+await Test("lobby ranking leaves the NPC outbox to durable background delivery", async () =>
+{
+    Targets(true);
+    const int population = 105;
+    var state = State();
+    state.NpcManagement = new() { Enabled = false }; // recovery still runs when simulation is paused
+    using var db = GameContext.CreateNew();
+    while (state.Users.Count <= population)
+    {
+        ulong id = self + (ulong)state.Users.Count;
+        state.Users.Add(new User { ID = id });
+        db.Users.Add(new GameUser { ID = id, Nickname = "Rank" + id });
+    }
+    db.SaveChanges();
+    foreach (var npc in state.Users.Skip(1))
+    {
+        npc.ManagedNpc = new();
+        npc.PendingMissionTriggers.Add(new() { UserId = npc.ID, Type = Trigger.RookieArenaPlayCount,
+            Value = 1, CreatedAt = DateTime.UtcNow.Ticks });
+    }
+    // Match a population with a large save without using real player data.
+    for (int i = 0; i < 90_000; i++)
+        Player(self).Items.Add(new DbItemData { ItemType = 1_000_000 + i, Csn = 10_000_000 + i, Count = 1 });
+    Add(self, 1, 1);
+    Add(9802, 1, 11);
+    var timer = Stopwatch.StartNew();
+    var result = await Send<ResUpdateRankingServerReward>(self, "updateserverreward", new ReqUpdateRankingServerReward());
+    timer.Stop();
+    Console.WriteLine($"Lobby ranking with {population} queued NPCs, {new FileInfo(jsonPath).Length:N0} bytes: {timer.ElapsedMilliseconds} ms");
+    Check(result.HasNewReward && Player(9802).Ranking!.Achievements.Count == 10, "NPC milestones must unlock server rewards immediately");
+    Check(Player(self).PendingMissionTriggers.Count == 0 && db.Triggers.Any(t => t.UserId == self),
+        "player ranking notifications must be delivered immediately");
+    Check(!db.Triggers.Any(t => t.UserId != self), "lobby request synchronously drained NPC mission queues");
+    string checkpoint = File.ReadAllText(jsonPath);
+    property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(checkpoint)!);
+    var queued = State().Users.Skip(1).SelectMany(u => u.PendingMissionTriggers).ToArray();
+    Check(queued.Count(t => t.Type == Trigger.RookieArenaPlayCount) == population &&
+        queued.Any(t => t.Type == Trigger.AchieveRanking1st), "saved queue lost existing or new NPC progress");
+    // Repeat a clean ranking read while the worker owns the backlog. No writes should be needed.
+    await Board(self, 2);
+    Check(!db.Triggers.Any(t => t.UserId != self) && File.ReadAllText(jsonPath) == checkpoint,
+        "repeated ranking read processed NPC work or rewrote the save");
+    await ManagedNpcService.TickAsync(DateTime.UtcNow);
+    Check(db.Triggers.Count(t => t.UserId != self) == queued.Length, "background delivery missed a trigger");
+    // Simulate a restart after SQLite delivery but before the queue cleanup reached disk.
+    property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(checkpoint)!);
+    await ManagedNpcService.TickAsync(DateTime.UtcNow);
+    Check(db.Triggers.Count(t => t.UserId != self) == queued.Length, "recovery duplicated NPC progress");
+    Check(JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(jsonPath))!.Users.All(u => u.PendingMissionTriggers.Count == 0),
+        "background delivery did not persist the empty queues");
+});
 Console.WriteLine($"Ranking regression: {passed} passed, {failed} failed");return failed==0?0:1;
 CoreInfo Fixture()=>new(){DbVersion=5,LauncherTokenKey=key,EncryptionTokenKey=key,BondRewardLevelsMigrated=true,Users=Enumerable.Range(9801,13).Select(i=>new User{ID=(ulong)i}).ToList()};
 User Player(ulong id)=>State().Users.Single(u=>u.ID==id);
