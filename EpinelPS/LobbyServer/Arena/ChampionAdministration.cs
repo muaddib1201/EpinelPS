@@ -71,7 +71,7 @@ internal sealed partial class ArenaService
             int Cheers(ChampionMatch m, long id) => cup.Cheers.Count(b => b.Pick == id && b.Match.SequenceEqual(m.Id));
             var scores = cup.Matches.Select(m => new ChampionScore(m.Size, m.Index, m.Red, m.Blue, m.Winner,
                 m.Rounds.Count(r => r.Winner == m.Red), m.Rounds.Count(r => r.Winner == m.Blue),
-                Cheers(m, m.Red), Cheers(m, m.Blue), m.Rounds.ToArray())).ToArray();
+                Cheers(m, m.Red), Cheers(m, m.Blue), m.Rounds.ToArray(), Convert.ToHexString(m.Id))).ToArray();
             return new(cup.StartUtc, cup.EndUtc, utc, current, AdminTarget(cup, utc, current),
                 Phases.Select(p => Describe(cup, p.Hour, p.Type)).ToArray(), entrants, scores, cup.TeamCount);
         }

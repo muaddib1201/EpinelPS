@@ -12,4 +12,4 @@ public sealed record ChampionArenaPage(
 public sealed record ChampionStep(string Round, string Label, string Action, string Effect, DateTime StartUtc, bool Early);
 public sealed record ChampionEntrant(long Id, string Name, bool Npc, int Group, int Wins, int Losses, int? Place);
 public sealed record ChampionScore(int Size, int Index, long Red, long Blue, long Winner, int RedWins, int BlueWins,
-    int RedCheers, int BlueCheers, ChampionRound[] Rounds);
+    int RedCheers, int BlueCheers, ChampionRound[] Rounds, string MatchId);

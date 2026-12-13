@@ -1,6 +1,5 @@
 ﻿using System.Security.Cryptography;
 using System.Text;
-using System.Buffers.Binary;
 using EpinelPS.Data;
 using EpinelPS.Database;
 using CupStage = NetChampionArenaTeamSetStage;
@@ -58,18 +57,6 @@ internal sealed partial class ArenaService
         cup.Matches.Add(new() { Size = size, Index = i, Red = red, Blue = blue, Id = bytes[..16] });
     }
 
-    // Local best-of-five approximation. Each team's power, burst coverage and a stable
-    // match-specific variation decide its round, never the bettor, request order or account type.
-    private static int EffectivePower(ChampionLineup lineup, int round, byte[] id, byte side)
-    {
-        var squad = lineup.Slots.Where(c => c.Round == round).ToList();
-        int covered = new[] { BurstStep.Step1, BurstStep.Step2, BurstStep.Step3 }
-            .Count(step => squad.Any(c => c.Burst == (int)step));
-        byte[] seed = [.. id, (byte)round, side];
-        int variation = (int)(BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(seed)) % 1201);
-        return checked((int)(squad.Sum(c => (long)c.Power) * (9400 + variation) * (85 + covered * 5) / 1000000));
-    }
-
     private static CupStage StageFor(ChampionMatch m) => m.Size switch
     {
         0 or 64 or 32 or 16 => CupStage.League, 2 => CupStage.Tournament2, _ => CupStage.Tournament8
@@ -113,10 +100,10 @@ internal sealed partial class ArenaService
         int wins = 0, needed = cup.TeamCount / 2 + 1;
         for (int r = 1; r <= cup.TeamCount; r++)
         {
-            int red = EffectivePower(a, r, match.Id, 0), blue = EffectivePower(b, r, match.Id, 1);
-            bool won = red > blue || (red == blue && match.Id[r] % 2 == 0);
-            if (won) wins++;
-            match.Rounds.Add(new(r, red, blue, won ? match.Red : match.Blue));
+            var fight = ChampionBattle.Run(match.Id, r, cup.Level, a, b);
+            if (fight.RedWon) wins++;
+            match.Rounds.Add(new(r, fight.Units.Take(5).Sum(u => u.Power), fight.Units.Skip(5).Sum(u => u.Power),
+                fight.RedWon ? match.Red : match.Blue) { Recording = fight.Pack() });
             if (wins == needed || r - wins == needed) break;
         }
         match.Winner = wins == needed ? match.Red : match.Blue;

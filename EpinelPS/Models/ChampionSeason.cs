@@ -33,7 +33,12 @@ public sealed class ChampionSeed
 }
 
 public sealed record ChampionLineup(int Stage, DateTime? SavedUtc, List<ChampionSlot> Slots);
-public sealed record ChampionSlot(int Round, int Slot, long Csn, int Tid, int Costume, int Power, int Burst);
+public sealed record ChampionSlot(int Round, int Slot, long Csn, int Tid, int Costume, int Power, int Burst)
+{
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public CupTraining? Training { get; init; }
+}
+public sealed record CupTraining(int Grade, int Skill1, int Skill2, int Ultimate);
 public sealed class ChampionMatch
 {
     public byte[] Id { get; set; } = [];
@@ -44,7 +49,11 @@ public sealed class ChampionMatch
     public long Winner { get; set; }
     public List<ChampionRound> Rounds { get; set; } = [];
 }
-public sealed record ChampionRound(int Round, int RedPower, int BluePower, long Winner);
+public sealed record ChampionRound(int Round, int RedPower, int BluePower, long Winner)
+{
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public byte[]? Recording { get; init; }
+}
 public sealed record ChampionCheer(long User, byte[] Match, long Pick, bool Claimed = false);
 public sealed record ChampionFinish(long Id, int Place, int Condition, byte[] Profile);
 public sealed record ChampionResult(DateTime StartUtc, DateTime CompletedUtc, List<ChampionFinish> Standings);

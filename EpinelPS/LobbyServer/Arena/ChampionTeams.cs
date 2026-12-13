@@ -55,7 +55,8 @@ internal sealed partial class ArenaService
 
     private static ChampionSlot Snapshot(User owner, CharacterModel c, int level, int round, int slot) =>
         new(round, slot, c.Csn, c.Tid, c.CostumeId, FormulaUtils.CalculateCP(owner, c.Csn, level),
-            (int)GameData.Instance.CharacterTable[c.Tid].UseBurstSkill);
+            (int)GameData.Instance.CharacterTable[c.Tid].UseBurstSkill)
+        { Training = new(c.Grade, c.Skill1Lvl, c.Skill2Lvl, c.UltimateLevel) };
 
     private static ChampionLineup? AutoLineup(User owner, ChampionSeason cup)
     {
