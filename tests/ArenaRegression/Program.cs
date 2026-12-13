@@ -1135,7 +1135,49 @@ if (restarting)
         var pairs = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
         Check(pairs.Matches.Count == 4 && pairs.Matches.All(m => m.WinnerUsn == 0), "premature or missing bracket");
         await Status(human,"arena/champion/setteam",teams,403);
-        var pair = pairs.Matches[0];
+        // The client opens the cheer dialog using BettingHistory.MatchId BEFORE it
+        // knows either side. Never substitute a match chosen by the test itself.
+        async Task<NetChampionArenaMatch> OpenCheer(ulong viewer, ChampionArenaBattleType round)
+        {
+            NetChampionArenaMatchBetting? offer;
+            IEnumerable<NetChampionArenaMatch> matches;
+            if (round <= ChampionArenaBattleType.Battle16)
+            {
+                async Task<ResChampionArenaMatchList> Page(int section) =>
+                    await Post<ResChampionArenaMatchList>(viewer, "arena/champion/match", new ReqChampionArenaMatchList { Group = section });
+                var initial = await Page(0);
+                Check(initial.BettingMatchGroup is >= 1 and <= 8, "no promotion cheer tab");
+                offer = initial.BettingHistory;
+                var other = await Page(initial.BettingMatchGroup % 8 + 1);
+                var designated = await Page(initial.BettingMatchGroup);
+                Check(other.BettingMatchGroup == initial.BettingMatchGroup &&
+                    Equals(offer, other.BettingHistory) && Equals(offer, designated.BettingHistory),
+                    "browsing the bracket changed the assigned match");
+                matches = designated.Matches;
+            }
+            else
+            {
+                var final = await Post<ResChampionArenaFinalList>(viewer, "arena/champion/final", new ReqChampionArenaFinalList());
+                offer = final.BettingHistory;
+                matches = final.Matches;
+            }
+            Check(offer?.MatchId.Length > 0 && offer.BettingUsn == 0, $"missing unvoted match for {round}");
+            var match = matches.Single(m => m.MatchId.Equals(offer!.MatchId));
+            Check(match.Type == round && match.WinnerUsn == 0, "cheer points at the wrong round");
+            var detail = await Post<ResGetChampionArenaBetting>(viewer, "arena/champion/betting/get",
+                new ReqGetChampionArenaBetting { MatchId = offer!.MatchId });
+            Check(detail.BettingUsn == 0 && detail.RedUser.UserWithLastSeasonRankCondition.Equals(match.RedUser) &&
+                detail.BlueUser.UserWithLastSeasonRankCondition.Equals(match.BlueUser), "cheer dialog sides disagree with the bracket");
+            var badge = await Post<ResGetChampionArena>(viewer, "arena/champion/get", new ReqGetChampionArena());
+            Check(!badge.BadgeData.HasBetCurrentRound, "opening a cheer dialog voted for a player");
+            return match;
+        }
+        Check(draw.BettingHistory == null, "cheer offered before the window");
+        var pair = await OpenCheer(human, ChampionArenaBattleType.Battle64);
+        await OpenCheer(spectator, ChampionArenaBattleType.Battle64);
+        Check(Active().Cheers.Count == 0, "preview created a cheer");
+        stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!);
+        Check(pair.Equals(await OpenCheer(human, ChampionArenaBattleType.Battle64)), "restart changed the cheer target");
         var pick = new ReqChampionArenaBetting { MatchId = pair.MatchId, BettingUsn = pair.RedUser.User.Usn };
         foreach (ulong id in new[] { human, spectator })
         {
@@ -1145,6 +1187,9 @@ if (restarting)
         }
         var votes = await Post<ResGetChampionArenaBetting>(human,"arena/champion/getbetting",new ReqGetChampionArenaBetting { MatchId = pair.MatchId });
         Check(votes.BlueUser.BettingCount == 1 && votes.RedUser.BettingCount == 1, "duplicated picks");
+        var voted = await Post<ResChampionArenaMatchList>(human, "arena/champion/match", new ReqChampionArenaMatchList { Group = 8 });
+        Check(voted.BettingHistory.MatchId.Equals(pair.MatchId) && voted.BettingHistory.BettingUsn == pair.RedUser.User.Usn &&
+            voted.BettingMatchGroup == pair.TournamentGroupId && Active().Cheers.Count == 2, "actual picks were replaced by previews");
         Hour(118);
         var completed = await Post<ResChampionArenaMatchList>(human,"arena/champion/getmatch",new ReqChampionArenaMatchList());
         Check(completed.Matches.Count == 6 && completed.Matches.Count(m => m.IsMatch) == 4, "quarterfinal progression");
@@ -1160,15 +1205,20 @@ if (restarting)
         Check(history.History.Count == 1 && history.History.Single().MatchId.Equals(pair.MatchId) &&
             voteInfo.BettingReward.BettingHistory.Equals(history.History.Single()), "betting result and history disagree");
         Console.WriteLine("PASS: quarterfinal bracket, last match, rounds, cheer details and history agree");
+        Check(completed.BettingHistory == null && completed.NonReceivedBettingHistory != null, "closed round still has a live offer");
+        Hour(128);
+        await OpenCheer(human, ChampionArenaBattleType.Battle32);
         Hour(142);
         var bracket = await Post<ResChampionArenaMatchList>(human,"arena/champion/matchlist",new ReqChampionArenaMatchList());
         Check(bracket.Matches.Count == 7 && bracket.Matches.Count(m => m.WinnerUsn > 0) == 6, "bracket progression");
-        var victor = bracket.Matches[0].WinnerUsn == pair.RedUser.User.Usn ? human : spectator;
+        var victor = bracket.Matches.Single(m => m.MatchId.Equals(pair.MatchId)).WinnerUsn == pair.RedUser.User.Usn ? human : spectator;
         long balance = Player(victor).Currency.GetValueOrDefault(CurrencyType.Gold);
         var prize = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/obtainbettingreward",new ReqObtainChampionArenaBettingReward(),"c101");
         var again = await Post<ResObtainChampionArenaBettingReward>(victor,"arena/champion/betting/reward/obtain",new ReqObtainChampionArenaBettingReward(),"c101");
         Check(prize.Equals(again) && prize.Reward.Currency.Single().Value > 0 &&
             Player(victor).Currency[CurrencyType.Gold] == balance + prize.Reward.Currency.Single().Value, "double award");
+        Hour(150);
+        await OpenCheer(human, ChampionArenaBattleType.Battle16);
         Hour(175);
         var quarters = await Post<ResChampionArenaFinalList>(human,"arena/champion/final",new ReqChampionArenaFinalList());
         Check(quarters.Matches.Count == 4 && quarters.Matches.All(m => !m.IsMatch), "quarterfinal draw");
@@ -1192,6 +1242,10 @@ if (restarting)
             Check(oldView.Equals(profile) && newView.Teams[0].Slots[0].Tid == profile.Teams[1].Slots[0].Tid,
                 "stage history changed after edit");
         }
+        Hour(192);
+        await OpenCheer(human, ChampionArenaBattleType.Battle8);
+        Hour(220);
+        await OpenCheer(human, ChampionArenaBattleType.Battle4);
         Hour(270);
         var finals = await Post<ResChampionArenaFinalList>(human,"arena/champion/finallist",new ReqChampionArenaFinalList());
         Check(finals.Matches.Count == 7 && !finals.Matches.Single(m=>m.Type==ChampionArenaBattleType.Battle2).IsMatch &&
@@ -1201,6 +1255,10 @@ if (restarting)
             (p.Id == duel.Red || p.Id == duel.Blue ? 3 : qualified.Contains(p.Id) ? 2 : 1)), "NPC final edit eligibility");
         var finalist = (ulong)finals.Matches.Single(m=>m.Type==ChampionArenaBattleType.Battle2).RedUser.User.Usn;
         Check((await Post<ResGetChampionArena>(finalist,"arena/champion/get",new ReqGetChampionArena())).BadgeData.CanTeamSet, "final roster window");
+        Hour(300);
+        await OpenCheer(human, ChampionArenaBattleType.Battle2);
+        Check(Active().Cheers.Count == 2, "later rounds created automatic votes");
+        Console.WriteLine("PASS: cheer button opens both sides across all six rounds without voting, even across tabs and restarts");
         Hour(320);
         Directory.CreateDirectory(save + ".tmp");
         try { await Status(human,"arena/champion/toprank",new ReqTopRankChampionArena(),500); }
