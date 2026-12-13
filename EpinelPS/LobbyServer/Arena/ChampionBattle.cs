@@ -22,7 +22,7 @@ internal sealed partial class ChampionBattle
 
     // Stable insertion order is significant for effects due in the same frame.
     readonly PriorityQueue<Action, (int Ms, int Serial)> pending = new();
-    int serial;
+    int serial, barrierId;
     void Later(int delay, Action action)
     {
         if (delay > 0 && delay <= Limit - now)
@@ -43,7 +43,7 @@ internal sealed partial class ChampionBattle
         public CharacterShotRecord Shot = shot;
         public int Hp = data.Hp, MaxHp = data.Hp, Ammo = Math.Max(1, shot.MaxAmmo), Rpm = Math.Max(60, shot.RateOfFire);
         public int Next, Cooldown, Shots, Hits, Stun, BurstCount;
-        public int Shield, ShieldUntil, Cover = data.Hp / 2, Decoy, DecoyUntil;
+        public int BarrierId, Shield, Cover = data.Hp / 2, Decoy, DecoyUntil;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
         public int MarkedUntil, MarkLimit, MarkDamage;
         public Fighter? Marker;

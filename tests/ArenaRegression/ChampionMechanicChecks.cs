@@ -46,25 +46,14 @@ internal static class ChampionMechanicChecks
             !noah.Events.Any(e=>e.Ms>immunity[0].Ms && e.Ms<immunity[0].Ms+3000 &&
             e.Target<5 && e.Kind is CupAction.Skill or CupAction.Critical or CupAction.Hit),
             "Noah absorbs a three-second enemy damage window");
-        // Record transitions for both a damage-sharing team and a steady front-lane duel.
-        var biscuit = Fight([80,381,12,111,101],[80,12,101,271,300]);
-        foreach (var b in new[] { biscuit, Fight([80,381,300,12,101],[300,101,271,222,191]),
-            Fight([80,381,12,101,271],[101,300,222,191,271]) })
-        {
-            int hp = b.Units[0].Hp;
-            var changes = new List<string>();
-            foreach (var e in b.Events)
-            {
-                if (e.Target==0 && (e.Kind is CupAction.Critical or CupAction.Skill or CupAction.Hit or CupAction.Counter))
-                    hp -= e.Amount;
-                if (e.Target==0 && e.Kind==CupAction.Heal) hp += e.Amount;
-                if (e.Kind is CupAction.Immune or CupAction.Down)
-                    changes.Add($"{e.Ms}:{e.Kind} {e.Source}>{e.Target} hp={hp}");
-            }
-            Console.WriteLine("Biscuit trace " + string.Join(" ", changes));
-        }
+        // A short win with Jackal never reaches the HP threshold. Test it alongside
+        // a sustained duel where front-line defenders cross 50% on separate hits.
+        var safe = Fight([80,381,12,111,101],[80,12,101,271,300]);
+        Check(!safe.Events.Any(e=>e.Kind==CupAction.Immune && e.Source==1),
+            "Biscuit does not cast protection at high health");
+        var biscuit = Fight([80,381,300,12,101],[300,101,271,222,191]);
         var protection = biscuit.Events.Where(e=>e.Kind==CupAction.Immune && e.Source==1).ToArray();
-        Check(protection.Length is 1 or 2 && protection.All(e=>e.Amount==5000 &&
+        Check(protection.Length == 2 && protection.All(e=>e.Amount==5000 &&
             db.CharacterTable[biscuit.Units[e.Target].Tid].Class==CharacterClassType.Defender), "Biscuit protects low-HP defenders at most twice");
         var rapi = Fight([16,80,12,101,271]);
         Check(rapi.Events.Any(e=>e.Kind==CupAction.Burst && e.Source==0 && e.Amount==1), "Rapi switches to stage I when absent");
@@ -78,6 +67,16 @@ internal static class ChampionMechanicChecks
             CupReplay.Unpack(red.Pack()).Events.SequenceEqual(red.Events), "deterministic recording and roundtrip");
         var legacy = red with { Version=1, Events=[new(1,CupAction.Hit,1,6,7)] };
         Check(CupReplay.Unpack(legacy.Pack()).Version==1, "version 1 replay remains readable");
+
+        var original = playable[470];
+        var stats = db.characterStatTable.Values.First(s=>s.Group==original.StatEnhanceId && s.Level==400);
+        int Cp(int skill) => (int)Math.Round((original.CriticalRatio/10000d*(original.CriticalDamage/10000d-1)+1)
+            * stats.LevelAttack * 18 * (1.3+.04*skill)/100 +
+            (stats.LevelDefence*100d+stats.LevelHp)*.7*(1.3+.04*skill)/100);
+        Check(ChampionBattle.RecoverTraining(original,stats,Cp(1)) == new CupTraining(0,1,1,1) &&
+            ChampionBattle.RecoverTraining(original,stats,Cp(10)) == new CupTraining(0,10,10,10) &&
+            ChampionBattle.RecoverTraining(original,stats,Cp(5)) == null,
+            "legacy CP recovers only unambiguous skill levels");
 
         var observed = new HashSet<CupAction>();
         var watch = System.Diagnostics.Stopwatch.StartNew();

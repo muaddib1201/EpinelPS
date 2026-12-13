@@ -177,16 +177,18 @@ internal sealed partial class ChampionBattle
                 break;
             case K.InstallBarrier:
                 // Shared barrier rows use a single pool. Personal shields have one pool per recipient.
-                if (V(2) == 1 && V(3) == 100) targets = units.Where(x=>x.Side==u.Side && x.Hp>0).ToArray();
+                bool partyBarrier = V(2) == 1 && V(3) == 100;
+                int sharedId = ++barrierId;
+                if (partyBarrier) targets = units.Where(x=>x.Side==u.Side && x.Hp>0).ToArray();
                 foreach (var v in targets)
                 {
                     v.Shield = Math.Max(1,Percent(u.MaxHp,V(1)));
-                    int until = v.ShieldUntil = now+length;
+                    int pool = v.BarrierId = partyBarrier ? sharedId : ++barrierId;
                     Log(CupAction.Shield,u,v,v.Shield);
                     Trigger(v,T.OnInstallBarrier,u);
                     Later(length,() =>
                     {
-                        if (v.Shield > 0 && v.ShieldUntil == until)
+                        if (v.Shield > 0 && v.BarrierId == pool)
                         {
                             v.Shield = 0;
                             Log(CupAction.ShieldEnd,u,v);

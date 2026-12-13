@@ -94,7 +94,12 @@ internal sealed partial class ChampionBattle
         bool crit = Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical) + u.Stat(F.NormalStatCritical);
         if (crit) ratio *= Math.Max(1,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d);
         bool pierce = s.Penetration > 0 || u.Has(F.StatPenetration);
-        int radius = s.WeaponType == W.RL ? (u.Has(F.StatExplosion) || u.Has(F.StatSpotRadius) ? 2 : 1) : 0;
+        int radius = 0;
+        if (s.WeaponType == W.RL)
+        {
+            int range = s.SpotExplosionRange + Percent(s.SpotExplosionRange,u.Stat(F.StatExplosion)) + u.Stat(F.StatSpotRadius);
+            radius = range >= 750 ? 2 : range >= 400 ? 1 : 0;
+        }
         int contacts = 0;
         for (int offset = -radius; offset <= radius; offset++)
         {
@@ -189,10 +194,15 @@ internal sealed partial class ChampionBattle
         if (v.Shield > 0)
         {
             int absorb = Math.Min(v.Shield, amount);
-            v.Shield -= absorb;
             amount -= absorb;
-            Log(CupAction.Absorb,u,v,absorb);
-            if (v.Shield == 0) Trigger(v,T.OnBrokenBarrier,u);
+            var pool = v.BarrierId;
+            foreach (var ally in units)
+            {
+                if (ally.BarrierId != pool || ally.Shield == 0) continue;
+                ally.Shield -= absorb;
+                Log(CupAction.Absorb,u,ally,absorb);
+                if (ally.Shield == 0) Trigger(ally,T.OnBrokenBarrier,u);
+            }
         }
         if (amount <= 0) return;
         if (v.Has(F.DamageShare))
