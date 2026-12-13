@@ -1285,7 +1285,9 @@ if (restarting)
     await Test("admin steps through all 26 champion phases with client, replay, rollback and rollover checks", () =>
         ChampionAdminChecks.Run(client.BaseAddress!, State, clock, save,
             () => stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!),
-            () => Post<ResGetChampionArena>(7018, "arena/champion/get", new ReqGetChampionArena())));
+            () => Post<ResGetChampionArena>(7018, "arena/champion/get", new ReqGetChampionArena()),
+            id => Post<ResGetChampionArenaReplay>(7018, "arena/champion/replay",
+                new ReqGetChampionArenaReplay { MatchId = Google.Protobuf.ByteString.CopyFrom(id) })));
 }
 Console.WriteLine($"Arena: {passed} PASS, {failed} FAIL");
 return failed == 0 ? 0 : 1;

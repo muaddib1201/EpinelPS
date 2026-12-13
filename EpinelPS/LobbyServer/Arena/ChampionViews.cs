@@ -164,10 +164,9 @@ internal sealed partial class ArenaService
         return result;
     }
 
-    // The native client expects an opaque simulation file. Expose round outcomes without a fictitious download URL.
     private static IEnumerable<NetChampionArenaReplay> Results(ChampionMatch m) => m.Rounds.Select(r =>
-        new NetChampionArenaReplay { Round = r.Round, RedUsn = m.Red, BlueUsn = m.Blue, WinnerUsn = r.Winner,
-            LoserUsn = r.Winner == m.Red ? m.Blue : m.Red });
+        ChampionReplayTrial.Attach(m, new NetChampionArenaReplay { Round = r.Round, RedUsn = m.Red, BlueUsn = m.Blue, WinnerUsn = r.Winner,
+            LoserUsn = r.Winner == m.Red ? m.Blue : m.Red }));
     internal ResGetChampionArenaReplay RoundResults(ByteString matchId) => new() { Replays = { Results(FindMatch(matchId)) } };
     internal ResGetChampionArenaGroupReplay LeagueResults() => new()
     {

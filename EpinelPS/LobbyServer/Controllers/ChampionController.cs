@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using EpinelPS.LobbyServer.Arena;
 
 namespace EpinelPS.LobbyServer.Controllers;
 
@@ -57,6 +58,14 @@ public sealed partial class ArenaController
     [HttpPost("champion/getlastmatch")]
     public ActionResult<ResChampionArenaLastMatch> ChampionArenaLastMatch([FromBodyProtobuf] ReqChampionArenaLastMatch req) =>
         Run(s => s.LastChampionMatch());
+
+    [HttpGet("/champion-recordings/{key:guid}"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult Recording(Guid key)
+    {
+        if (!ChampionReplayTrial.Local(HttpContext.Connection) || ChampionReplayTrial.Fetch(key) is not { } bytes)
+            return NotFound();
+        return File(bytes, "application/octet-stream");
+    }
 
     [HttpPost("champion/getreplay")]
     [HttpPost("champion/replay")]

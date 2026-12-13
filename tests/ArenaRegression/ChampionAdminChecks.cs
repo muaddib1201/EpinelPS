@@ -62,7 +62,7 @@ internal static class ChampionAdminChecks
     }
 
     public static async Task Run(Uri address, Func<CoreInfo> state, ArenaClock clock, string save,
-        Action reload, Func<Task<ResGetChampionArena>> readEntry)
+        Action reload, Func<Task<ResGetChampionArena>> readEntry, Func<byte[],Task<ResGetChampionArenaReplay>> report)
     {
         const string path = "/admin/ChampionArena";
         const ulong adminId = 7018;
@@ -165,13 +165,30 @@ internal static class ChampionAdminChecks
                 http.DefaultRequestHeaders.Authorization = auth;
                 Check((await http.GetAsync(route + "7")).StatusCode == HttpStatusCode.NotFound, "nonexistent round");
                 var recording = await http.GetStringAsync(route);
+                Check((await report(m.Id)).Replays.All(r => r.DownloadUrl == ""), "trial enabled by default");
+                async Task<int> Trial(string tokenValue) => (int)(await http.PostAsync(route + "/Trial",
+                    new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = tokenValue }))).StatusCode;
+                Check(await Trial("") == 400, "trial without csrf");
+                http.DefaultRequestHeaders.Authorization = null;
+                Check(await Trial(csrf) == 401, "trial without admin");
+                http.DefaultRequestHeaders.Authorization = auth;
+                Check(await Trial(csrf) == 302, "cannot enable trial");
+                var rows = (await report(m.Id)).Replays;
+                var uri = new Uri(rows.Single(r => r.DownloadUrl.Length > 0 && r.Round == 1).DownloadUrl);
+                Check(rows.Skip(1).All(r => r.DownloadUrl == "") && uri.IsLoopback && uri.Port == address.Port, "trial leaked");
+                using var viewer = new HttpClient(new HttpClientHandler { UseProxy = false });
+                var data = await viewer.GetByteArrayAsync(uri);
+                Check(data.Length > 200 && data[0] == 0x87 && data[7] == 1 &&
+                    data.SequenceEqual(await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
+                Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
+                Console.WriteLine("PASS: single round replay download, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
                     recording.Contains("id=\"seek\"") && !recording.Contains("Csn"), "recording not rendered or private identifier exposed");
                 try
                 {
                     m.Rounds[0] = round with { Recording = null };
                     var preview = await http.GetStringAsync(route);
-                    Check(preview.Contains("\"Preview\":true") && preview == await http.GetStringAsync(route) &&
+                    Check(preview.Contains("\"Preview\":true") && preview.Split("<form")[0] == (await http.GetStringAsync(route)).Split("<form")[0] &&
                         m.Rounds[0].Recording == null && m.Rounds[0].Winner == round.Winner, "legacy preview mutated result or rerolled");
                     m.Rounds[0] = round with { Recording = [1,2,3] };
                     Check((await http.GetAsync(route)).StatusCode == HttpStatusCode.Conflict, "corrupt record accepted");

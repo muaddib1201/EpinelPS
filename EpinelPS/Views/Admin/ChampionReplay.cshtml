@@ -86,6 +86,18 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
 <div id="timeline"></div>
 </article>
 <footer>本地模拟 v@(fight.Version) · @fight.Events.Count 条事件 · 同时刻的动作按记录顺序处理。超时依次比较存活人数、剩余生命比例总和，仍相同则按种子决胜。</footer>
+@if (fight.RedWon == Model.OriginalRedWon)
+{
+    <form action="/admin/ChampionArena/Replay/@Model.MatchId/@fight.Round/Trial" method="post">
+        @Html.AntiForgeryToken()
+        <button type="submit">测试本局游戏内回放</button>
+        <small>仅限本机，持续两小时。格式待验证，游戏可能提示载入失败。开启后请重新打开战报。</small>
+        @if (ViewData["Downloads"] is int count)
+        {
+            <p role="status">本局测试已开启 · 收到 @count 次下载请求，刷新查看最新次数。</p>
+        }
+    </form>
+}
 </main>
 <script id="record" type="application/json">@Html.Raw(data)</script>
 <script>

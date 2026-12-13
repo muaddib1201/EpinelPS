@@ -19,12 +19,30 @@ public partial class AdminController
         try
         {
             var replay = ArenaService.ReadCupReplay(matchId, round);
+            ViewData["Downloads"] = ChampionReplayTrial.Downloads(matchId.ToUpperInvariant(), round);
             return replay == null ? NotFound() : View(replay);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException)
         {
             _logger.LogWarning(ex, "Invalid champion recording {MatchId} round {Round}", matchId, round);
             return Conflict("Unable to decode the recorded round.");
+        }
+    }
+
+    [HttpPost("ChampionArena/Replay/{matchId}/{round:int}/Trial"), ValidateAntiForgeryToken]
+    public IActionResult Trial(string matchId, int round)
+    {
+        if (!CheckAuth(HttpContext) || !ChampionReplayTrial.Local(HttpContext.Connection)) return Unauthorized();
+        try
+        {
+            var page = ArenaService.ReadCupReplay(matchId, round);
+            if (page == null) return NotFound();
+            if (!ChampionReplayTrial.Start(page, Request)) return Conflict();
+            return Redirect($"/admin/ChampionArena/Replay/{page.MatchId}/{round}");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException)
+        {
+            return Conflict();
         }
     }
 
