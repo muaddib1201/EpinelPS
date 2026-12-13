@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using EpinelPS;
 using EpinelPS.Database;
+using EpinelPS.Data;
 using EpinelPS.Models;
 using Paseto;
 using Paseto.Builder;
@@ -25,6 +26,7 @@ internal static class ChampionAdminChecks
                 fight.Units.Take(5).Sum(u => u.Power) == r.RedPower && fight.Units.Skip(5).Sum(u => u.Power) == r.BluePower,
                 "stored lineup or winner differs from recording");
             var hp = fight.Units.Select(u => u.Hp).ToArray();
+            var max = hp.ToArray();
             int t = 0;
             foreach (var e in fight.Events)
             {
@@ -34,18 +36,23 @@ internal static class ChampionAdminChecks
                 {
                     bursts++;
                     var unit = fight.Units[e.Source];
-                    Check(hp[e.Source] > 0 && (unit.Burst == e.Amount || unit.Burst == 5), "invalid burst step");
+                    Check(hp[e.Source] > 0 && (unit.Burst == e.Amount || unit.Burst == 5 || GameData.Instance.CharacterTable[unit.Tid].ResourceId == 16 && e.Amount == 1), "invalid burst step");
                 }
-                if (e.Kind is CupAction.Hit or CupAction.Critical or CupAction.Skill) hp[e.Target] -= e.Amount;
+                if (e.Kind is CupAction.Hit or CupAction.Critical or CupAction.Skill or CupAction.HpCost or CupAction.Counter) hp[e.Target] -= e.Amount;
                 if (e.Kind is CupAction.Heal or CupAction.Revive) hp[e.Target] += e.Amount;
-                Check(hp[e.Target] >= 0 && hp[e.Target] <= fight.Units[e.Target].Hp, "HP out of range");
+                if (e.Kind == CupAction.MaxHp)
+                {
+                    max[e.Target] = e.Amount;
+                    hp[e.Target] = Math.Min(hp[e.Target], e.Amount);
+                }
+                Check(hp[e.Target] >= 0 && hp[e.Target] <= max[e.Target], "HP out of range");
                 if (e.Kind == CupAction.Down) Check(hp[e.Target] == 0, "down without lethal damage");
             }
             int delta = hp.Take(5).Count(x => x > 0) - hp.Skip(5).Count(x => x > 0);
             if (delta != 0) Check((delta > 0) == fight.RedWon, "wrong winner after playback");
             else
             {
-                var ratios = hp.Select((v,i) => (double)v / fight.Units[i].Hp).ToArray();
+                var ratios = hp.Select((v,i) => (double)v / max[i]).ToArray();
                 if (ratios.Take(5).Sum() != ratios.Skip(5).Sum())
                     Check((ratios.Take(5).Sum() > ratios.Skip(5).Sum()) == fight.RedWon, "timeout winner mismatch");
             }

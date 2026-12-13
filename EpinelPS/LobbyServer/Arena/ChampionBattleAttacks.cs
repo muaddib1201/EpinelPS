@@ -1,0 +1,244 @@
+using EpinelPS.Data;
+using F = EpinelPS.Data.FunctionType;
+using T = EpinelPS.Data.TimingTriggerType;
+using S = EpinelPS.Data.StatusTriggerType;
+using K = EpinelPS.Data.CharacterSkillType;
+using P = EpinelPS.Data.PreferTargetType;
+using W = EpinelPS.Data.WeaponType;
+
+namespace EpinelPS.LobbyServer.Arena;
+
+internal sealed partial class ChampionBattle
+{
+    static int Magazine(Fighter u) => Math.Clamp(u.Shot.MaxAmmo + u.Stat(F.StatAmmo), 1, 9999);
+
+    int Interval(Fighter u, bool first)
+    {
+        int rate = u.ChangedRate > 0 ? u.ChangedRate : u.Rpm;
+        if (first && u.Shot.WeaponType == W.MG) rate = Math.Max(rate, 600);
+        rate += Percent(rate, u.Stat(F.StatRateOfFire));
+        int interval = 60000 / Math.Clamp(rate, 60, 4200);
+        if (u.Shot.ChargeTime > 0)
+        {
+            int charge = u.Shot.ChargeTime;
+            if (u.Has(F.FixStatChargeTime)) charge = Math.Abs(u.Stat(F.FixStatChargeTime)-100000);
+            charge += Percent(charge, u.Stat(F.StatChargeTime));
+            interval = Math.Max(50, charge * 10) + (first ? 200 : 100);
+        }
+        return interval;
+    }
+
+    // Arena: energy is awarded on contact to the attacker. No generic 2x
+    // defender credit. A counter/extra hit has its own energy award.
+    void Charge(Fighter u, int hits)
+    {
+        var t = teams[u.Side];
+        if (t.Step != 0 || hits <= 0) return;
+        int gain = u.BaseShot.BurstEnergyPershot * hits;
+        if (t.Cycles == 0) gain += Percent(gain, u.Stat(F.FirstBurstGaugeSpeedUp));
+        t.Energy = Math.Clamp(t.Energy + gain,0,Gauge);
+    }
+
+    Fighter? Target(Fighter u)
+    {
+        bool reverse = u.Shot.WeaponType switch
+        {
+            W.RL => false, W.SR => u.Side == 0, W.SG => u.Side == 1 || u.Shots == 0,
+            _ => u.Shots == 0
+        };
+        if (u.Has(F.Taunt))
+            foreach (var effect in u.Buffs.Values)
+                if (effect.Row.FunctionType == F.Taunt && effect.Source.Hp > 0 && effect.Source.Side != u.Side)
+                    return effect.Source;
+        Fighter? best = null, hidden = null;
+        for (int i = 0; i < 5; i++)
+        {
+            var x = units[(1-u.Side)*5 + (reverse ? 4-i : i)];
+            if (x.Hp == 0) continue;
+            if (x.Decoy > 0 || x.Has(F.Attention)) return x;
+            if (x.Has(F.Hide)) hidden ??= x;
+            else best ??= x;
+        }
+        return best ?? hidden;
+    }
+
+    void Fire(Fighter u)
+    {
+        u.Next = now + 100;
+        if (u.ReloadUntil > 0)
+        {
+            u.ReloadUntil = 0;
+            u.Ammo = Magazine(u);
+            Trigger(u,T.OnEndReload);
+        }
+        if (Target(u) is not { } v) return;
+        var s = u.Shot;
+        bool charged = s.ChargeTime > 0;
+        if (charged)
+        {
+            Trigger(u,T.OnFullCharge,v);
+            Trigger(u,T.OnFullChargeNum,v);
+            Trigger(u,T.OnFullChargeShot,v);
+            Trigger(u,T.OnFullChargeShotNum,v);
+        }
+        u.Shots++;
+        u.Ammo = Math.Max(0,u.Ammo-1);
+        int pellets = Math.Clamp(s.ShotCount + u.Stat(F.StatShotCount),1,30);
+        double ratio = (u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d;
+        if (charged)
+        {
+            int excess = Math.Max(0,-10000-u.Stat(F.StatChargeTime));
+            ratio *= Math.Max(1,(s.FullChargeDamage + u.Stat(F.StatChargeDamage) +
+                Percent(excess,u.Stat(F.ChargeTimeChangetoDamage))) / 10000d);
+        }
+        bool crit = Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical) + u.Stat(F.NormalStatCritical);
+        if (crit) ratio *= Math.Max(1,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d);
+        bool pierce = s.Penetration > 0 || u.Has(F.StatPenetration);
+        int radius = s.WeaponType == W.RL ? (u.Has(F.StatExplosion) || u.Has(F.StatSpotRadius) ? 2 : 1) : 0;
+        int contacts = 0;
+        for (int offset = -radius; offset <= radius; offset++)
+        {
+            int i = v.Index + offset;
+            if (i < 0 || i >= 10 || units[i].Side != v.Side || units[i].Hp <= 0 || u.Hp == 0) continue;
+            var x = units[i];
+            contacts += pellets;
+            if ((radius > 0 || pierce) && x.Cover > 0)
+            {
+                contacts++;
+                x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Attack(u)*ratio,1,int.MaxValue));
+                if (x.Cover == 0) Log(CupAction.CoverBreak,u,x);
+            }
+            Hit(u,x,ratio,crit ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),pellets);
+        }
+        Charge(u,contacts);
+        if (u.Hp == 0) return;
+        Trigger(u,T.OnUseAmmo,v);
+        TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
+        Trigger(u,T.OnShotRatio,v);
+        Trigger(u,T.OnHitNum,v,count:pellets);
+        if (crit) Trigger(u,T.OnCriticalHitNum,v);
+        if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets);
+        if (charged)
+        {
+            Trigger(u,T.OnFullChargeHit,v);
+            Trigger(u,T.OnFullChargeHitNum,v);
+        }
+        if (u.Ammo == 0)
+        {
+            Trigger(u,T.OnLastShotHit,v);
+            Trigger(u,T.OnLastAmmoUse,v);
+        }
+        ExpireAfter(u,DurationType.Shots);
+        if (u.ShotsLeft > 0 && --u.ShotsLeft == 0) RestoreWeapon(u,u.ChangeId);
+        if (u.Ammo == 0)
+        {
+            int reload = Math.Max(50,u.Shot.ReloadTime*10 + Percent(u.Shot.ReloadTime*10,u.Stat(F.StatReloadTime)));
+            u.ReloadUntil = now+reload;
+            u.Next = u.ReloadUntil + (charged ? Interval(u,false) : 0);
+            u.Rpm = Math.Max(60,u.Shot.RateOfFire);
+            Log(CupAction.Reload,u,u,reload);
+        }
+        else
+        {
+            u.Rpm = Math.Clamp(u.Rpm + s.RateOfFireChangePershot,60,Math.Max(u.Rpm,s.EndRateOfFire));
+            u.Next = now + Interval(u,false);
+        }
+    }
+
+    void Heal(Fighter u, Fighter v, int amount)
+    {
+        if (v.Hp == 0 || v.Hp == v.MaxHp || amount <= 0) return;
+        int before = HpRatio(v);
+        amount = Math.Clamp(amount+Percent(amount,v.Stat(F.HealVariation)+u.Stat(F.GivingHealVariation)),0,v.MaxHp-v.Hp);
+        if (amount == 0) return;
+        v.Hp += amount;
+        Log(CupAction.Heal,u,v,amount);
+        Trigger(v,T.OnHealedBy,u);
+        Trigger(v,T.OnHpRatioUp,v,before);
+        TeamTrigger(v.Side,T.OnTeamHpRatioUp,v,before);
+    }
+
+    void LowHealth(Fighter v, int before)
+    {
+        Trigger(v,T.OnHpRatioUnder,v,before);
+        TeamTrigger(v.Side,T.OnTeamHpRatioUnder,v,before);
+    }
+
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1)
+    {
+        if (v.Hp == 0 || ratio <= 0 || v.Has(F.ImmuneDamage) || v.Has(F.ImmuneDamageMainHP)) return;
+        bool normal = kind is CupAction.Hit or CupAction.Critical;
+        int atk = Attack(u);
+        double damage = Math.Max(1, atk - (ignore ? 0 : Defense(v))) * ratio;
+        if (teams[u.Side].Step == 4) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
+        if (ignore) damage *= 1+u.Stat(F.DefIgnoreDamageRatio)/10000d;
+        if (normal) damage *= 1+u.Stat(F.NormalDamageRatioChange)/10000d;
+        int element = u.Row.ElementId.FirstOrDefault()/100000;
+        int enemy = v.Row.ElementId.FirstOrDefault()/100000;
+        // Fire > Wind > Iron > Electric > Water > Fire (table ids 1,3,5,4,2).
+        if ((element,enemy) is (1,3) or (3,5) or (5,4) or (4,2) or (2,1))
+            damage *= 1.1 + u.Stat(F.IncElementDmg)/10000d;
+        int reduction = v.Stat(F.DamageReduction) + (element == 3 ? v.Stat(F.WindReduction) : 0);
+        damage *= Math.Max(0, 1 + (u.Stat(F.AddDamage)-reduction) / 10000d);
+        int amount = (int)Math.Clamp(damage,0,100000000);
+        if (v.Decoy > 0 && normal)
+        {
+            v.Decoy = Math.Max(0,v.Decoy-amount);
+            return;
+        }
+        if (v.Shield > 0)
+        {
+            int absorb = Math.Min(v.Shield, amount);
+            v.Shield -= absorb;
+            amount -= absorb;
+            Log(CupAction.Absorb,u,v,absorb);
+            if (v.Shield == 0) Trigger(v,T.OnBrokenBarrier,u);
+        }
+        if (amount <= 0) return;
+        if (v.Has(F.DamageShare))
+        {
+            var link = v.Buffs.Values.First(b=>b.Row.FunctionType == F.DamageShare);
+            int group = Group(link.Row);
+            var others = units.Where(x => x != v && x.Side == v.Side && x.Hp > 0 && x.Stacks(group)>0).ToArray();
+            if (others.Length > 0)
+            {
+                int share = Percent(amount,Math.Clamp(link.Amount,0,10000))/others.Length;
+                amount -= share*others.Length;
+                foreach (var other in others) Lose(u,other,share,kind,hits);
+            }
+        }
+        Lose(u,v,amount,kind,hits);
+    }
+
+    void Lose(Fighter u, Fighter v, int amount, CupAction kind, int hits)
+    {
+        if (v.Hp == 0 || v.Has(F.ImmuneDamage)) return;
+        int before = HpRatio(v);
+        amount = Math.Min(amount, v.Hp - (v.Has(F.Immortal) ? 1 : 0));
+        if (amount <= 0) return;
+        v.Hp -= amount;
+        Log(kind,u,v,amount);
+        if (v.Marker != null && v.MarkedUntil > now) v.MarkDamage = Math.Min(v.MarkLimit,v.MarkDamage + amount);
+        if (u.Has(F.DrainHpBuff)) Heal(u,u,Percent(amount,u.Stat(F.DrainHpBuff)));
+        if (v.Hp == 0)
+        {
+            teams[v.Side].Alive--;
+            Log(CupAction.Down,u,v);
+            Detonate(v);
+            Trigger(v,T.OnDead,u);
+            TeamTrigger(0,T.OnNikkeDead,v);
+            TeamTrigger(1,T.OnNikkeDead,v);
+            TeamTrigger(u.Side,T.OnEnemyDead,v);
+            Trigger(u,T.OnKillRatio,v);
+            return;
+        }
+        LowHealth(v,before);
+        ExpireAfter(v,DurationType.Hits);
+        if (kind is CupAction.Hit or CupAction.Critical or CupAction.Skill)
+        {
+            v.Hits += hits;
+            Trigger(v,T.OnHurtCount,u,count:hits);
+            for (int i=0;i<hits;i++) Trigger(v,T.OnHurtRatio,u);
+        }
+    }
+}

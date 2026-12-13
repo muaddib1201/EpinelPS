@@ -92,21 +92,21 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
 'use strict';
 const $=id=>document.getElementById(id), record=JSON.parse($('record').textContent), battle=record.Battle;
 const rows=[...document.querySelectorAll('.unit')], events=battle.Events, duration=battle.Duration;
-const label={Hit:'命中',Critical:'暴击',Skill:'技能伤害',Heal:'治疗',Shield:'护盾',Absorb:'护盾吸收',Revive:'复活',Down:'击倒',Reload:'换弹',Burst:'爆裂',FullBurst:'全爆裂',Stun:'眩晕',Taunt:'嘲讽',Immune:'免伤',AttackUp:'攻击变化',DefenseUp:'防御变化',Reduction:'减伤',Immortal:'不屈',ShieldEnd:'护盾结束'};
+const label={MaxHp:'\u751f\u547d\u4e0a\u9650',HpCost:'\u6d88\u8017\u751f\u547d',Link:'\u4f24\u5bb3\u5206\u644a',Counter:'\u53cd\u51fb',WeaponChange:'\u5207\u6362\u6b66\u5668',WeaponReturn:'\u6062\u590d\u6b66\u5668',Stealth:'\u9690\u8eab',Gauge:'\u5145\u80fd',Cleanse:'\u6e05\u9664\u6548\u679c',Decoy:'\u8bf1\u9975',ActiveSkill:'\u6280\u80fd',CoverBreak:'\u63a9\u4f53\u7834\u574f',Hit:'命中',Critical:'暴击',Skill:'技能伤害',Heal:'治疗',Shield:'护盾',Absorb:'护盾吸收',Revive:'复活',Down:'击倒',Reload:'换弹',Burst:'爆裂',FullBurst:'全爆裂',Stun:'眩晕',Taunt:'嘲讽',Immune:'免伤',AttackUp:'攻击变化',DefenseUp:'防御变化',Reduction:'减伤',Immortal:'不屈',ShieldEnd:'护盾结束'};
 const reason={elimination:'全员退场',survivors:'存活人数',health:'剩余生命比例',tiebreak:'同分决胜'};
 const num=n=>n.toLocaleString('zh-CN'), seconds=n=>(n/1000).toFixed(2)+' s';
 const who=i=>(i<5?'红':'蓝')+(i%5+1)+' '+record.Names[i];
-const keys=events.filter(e=>['Down','Revive','Burst','FullBurst','Shield','Immune','Stun','Taunt','Immortal'].includes(e.Kind));
+const keys=events.filter(e=>['Down','Revive','Burst','FullBurst','Shield','Immune','Stun','Taunt','Immortal','WeaponChange','Link','ActiveSkill','CoverBreak'].includes(e.Kind));
 const times=[...new Set([0,...keys.map(e=>e.Ms),duration])];
 
-let at=0, playing=false, prev=0, cursor=0, hp, shield, damage, list, active=-2, raf=0;
+let at=0, playing=false, prev=0, cursor=0, hp, maxHp, shield, damage, list, active=-2, raf=0;
 function reset(){
-    cursor=0; hp=battle.Units.map(u=>u.Hp); shield=hp.map(()=>0); damage=hp.map(()=>0);
+    cursor=0; hp=battle.Units.map(u=>u.Hp); maxHp=hp.slice(); shield=hp.map(()=>0); damage=hp.map(()=>0);
 }
 function describe(e){
-    const n=['Hit','Skill','Critical','Heal','Shield','Absorb','Revive','Burst'].includes(e.Kind);
+    const n=['ActiveSkill','Decoy','Counter','HpCost','MaxHp','Hit','Skill','Critical','Heal','Shield','Absorb','Revive','Burst'].includes(e.Kind);
     return seconds(e.Ms)+'　'+who(e.Source)+' · '+label[e.Kind]+(e.Source===e.Target?'':' → '+who(e.Target))+
-        (e.Amount?'　'+(n?num(e.Amount):seconds(e.Amount)):'');
+        (e.Kind==='Gauge'?' '+(e.Amount/100).toFixed(2)+'%':e.Kind==='WeaponChange'?'':e.Amount?'　'+(n?num(e.Amount):seconds(e.Amount)):'');
 }
 function timeline(){
     const box=$('timeline');
@@ -129,15 +129,17 @@ function render(time){
     at=Math.min(duration,Math.max(0,time));
     while(cursor<events.length&&events[cursor].Ms<=at){
         const {Kind:k,Target:t,Source:s,Amount:n}=events[cursor++];
-        if(['Hit','Critical','Skill'].includes(k)){hp[t]-=n;damage[s]+=n;}
+        if(['Hit','Critical','Skill','Counter'].includes(k)){hp[t]-=n;damage[s]+=n;}
         if(k==='Heal'||k==='Revive')hp[t]+=n;
+        if(k==='HpCost')hp[t]-=n;
+        if(k==='MaxHp'){maxHp[t]=n;hp[t]=Math.min(hp[t],n);}
         if(k==='Shield')shield[t]=n;
         if(k==='Absorb')shield[t]-=n;
         if(k==='ShieldEnd')shield[t]=0;
     }
     rows.forEach((el,i)=>{
         el.classList.toggle('down',hp[i]===0);
-        el.querySelector('i').style.width=100*hp[i]/battle.Units[i].Hp+'%';
+        el.querySelector('i').style.width=100*hp[i]/maxHp[i]+'%';
         const [life,score]=el.querySelectorAll('.stat span');
         life.textContent=hp[i]?'HP '+num(hp[i])+(shield[i]?' + '+num(shield[i]):''):'已退场';
         score.textContent='伤害 '+num(damage[i]);

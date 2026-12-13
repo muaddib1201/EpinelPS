@@ -1,177 +1,270 @@
 using EpinelPS.Data;
+using F = EpinelPS.Data.FunctionType;
+using T = EpinelPS.Data.TimingTriggerType;
+using S = EpinelPS.Data.StatusTriggerType;
+using K = EpinelPS.Data.CharacterSkillType;
+using P = EpinelPS.Data.PreferTargetType;
+using W = EpinelPS.Data.WeaponType;
 
 namespace EpinelPS.LobbyServer.Arena;
 
 internal sealed partial class ChampionBattle
 {
-    static T? AtLevel<T>(Dictionary<int,T> table, int id, int level) where T : class =>
-        id <= 0 ? null : table.GetValueOrDefault(id + Math.Clamp(level, 1, 10) - 1) ?? table.GetValueOrDefault(id);
-
-    static void AddPassive(Fighter f, TableType table, int id, int level)
+    void EnterStep(int side, int step)
     {
-        if (table == TableType.StateEffect && AtLevel(GameData.Instance.FunctionRecords, id, level) is { } effect)
-            f.Passives.Add(effect);
-    }
-
-    void Trigger(Fighter u, TimingTriggerType trigger)
-    {
-        if (u.Hp <= 0) return;
-        foreach (var f in u.Passives)
-        {
-            if (f.TimingTriggerType != trigger) continue;
-            int count = trigger == TimingTriggerType.OnHurtCount ? u.Hits : u.Shots;
-            if (trigger is TimingTriggerType.OnHurtCount or TimingTriggerType.OnUseAmmo &&
-                count % Math.Max(1, f.TimingTriggerValue) != 0) continue;
-            Apply(u, f);
-        }
+        teams[side].Step = step;
+        TeamTrigger(side, T.OnEnterBurstStep, key:step);
     }
 
     void TryBurst(int side)
     {
         Team team = teams[side];
-        if (team.Energy < Gauge || team.NextBurst > now || team.FullUntil > now) return;
-        for (int i = side*5; i < side*5+5; i++)
+        if (team.NextBurst > now || team.Step == 4) return;
+        if (team.Step == 0)
         {
-            Fighter u = units[i];
-            if (u.Hp == 0 || u.Stun > now || u.Cooldown > now) continue;
-            bool all = u.Data.Burst == (int)BurstStep.AllStep;
-            if (!all && u.Data.Burst != team.Step) continue;
-            int step = team.Step;
-            var skill = AtLevel(GameData.Instance.CharacterSkills, u.Row.UltiSkillId, u.Data.Ultimate);
-            Log(CupAction.Burst, u, u, step);
-            // Multi-step units can cover different steps on their first chain.
-            int delay = all && step < 3 && u.UsedSteps.Add(step) ? 0 : (skill?.SkillCooltime ?? 4000) * 10;
-            u.Cooldown = now + Math.Max(0, delay);
-            team.NextBurst = now + Math.Max(100, u.Row.BurstApplyDelay * 10);
-            if (skill != null) Cast(u, skill);
-            Trigger(u, TimingTriggerType.OnUseBurstSkill);
-            team.Step = (int)u.Row.ChangeBurstStep is >= 1 and <= 4 ? (int)u.Row.ChangeBurstStep : step + 1;
-            if (team.Step == 4)
+            if (team.Energy < Gauge) return;
+            EnterStep(side,1);
+        }
+        int step = team.Step;
+        for (int i = side * 5; i < side * 5 + 5; i++)
+        {
+            var u = units[i];
+            if (u.Hp <= 0 || u.Stun > now || u.Cooldown > now) continue;
+            if (u.Step != step && u.Step != (int)BurstStep.AllStep) continue;
+            var skill = AtLevel(GameData.Instance.CharacterSkills,u.Row.UltiSkillId,u.Data.Ultimate);
+            if (skill == null) continue;
+            // Set cooldown before applying the skill. Red Hood's two resets are
+            // separate, single-use ChangeCoolTimeUlti functions, not an exemption.
+            u.BurstCount++;
+            u.Cooldown = now + Math.Max(100,skill.SkillCooltime * 10);
+            team.NextBurst = now + Math.Max(100,u.Row.BurstApplyDelay * 10);
+            Log(CupAction.Burst,u,u,step);
+            Trigger(u,T.OnUseBurstSkill);
+            Trigger(u,T.OnBurstSkillUseNum);
+            TeamTrigger(side,T.OnBurstSkillStep,u,step);
+            Cast(u,skill,burst:true);
+            int next = u.Has(F.ChangeChangeBurstStep) ? u.Stat(F.ChangeChangeBurstStep) : (int)u.Row.ChangeBurstStep;
+            if (u.Has(F.RepeatUseBurstStep)) next = step;
+            if (next is < 1 or > 4) next = step+1;
+            EnterStep(side,next);
+            if (next == 4)
             {
+                team.Cycles++;
                 team.Energy = 0;
-                team.Step = 1;
-                int length = Math.Clamp(u.Row.BurstDuration * 10, 100, Limit);
+                int length = Math.Clamp(u.Row.BurstDuration*10 + team.ExtraDuration,100,Limit);
+                team.ExtraDuration = 0;
                 team.FullUntil = now + length;
-                Log(CupAction.FullBurst, u, u, length);
+                Log(CupAction.FullBurst,u,u,length);
+                Later(length, () =>
+                {
+                    EnterStep(side,0);
+                    TeamTrigger(side,T.OnEndFullBurst);
+                    for (int j=5*side; j<5*side+5; j++) units[j].BurstCount = 0;
+                });
             }
             return;
         }
     }
 
-    void Cast(Fighter u, CharacterSkillRecord skill)
+    Fighter[] Select(Fighter u, CharacterSkillRecord skill, Fighter? focus, int count)
     {
-        int Value(int i) => (int)Math.Clamp(skill.SkillValueData.ElementAtOrDefault(i)?.SkillValue ?? 0, 0, 10000000);
-        void Effects(int[] ids)
+        bool allies = skill.SkillType is K.SetBuff or K.InstallBarrier or K.HealCharge;
+        var p = skill.PreferTargetArena != P.None ? skill.PreferTargetArena : skill.PreferTarget;
+        var condition = skill.PreferTargetConditionArena != PreferTargetconditionType.None ?
+            skill.PreferTargetConditionArena : skill.PreferTargetCondition;
+        bool Allowed(Fighter x) => condition switch
         {
-            foreach (int id in ids)
-                if (id != 0 && GameData.Instance.FunctionRecords.TryGetValue(id, out var effect)) Apply(u, effect);
+            PreferTargetconditionType.ExcludeSelf => x != u,
+            PreferTargetconditionType.DestroyCover => x.Cover == 0,
+            PreferTargetconditionType.OnlyAR => x.Shot.WeaponType == W.AR,
+            PreferTargetconditionType.OnlyRL => x.Shot.WeaponType == W.RL,
+            PreferTargetconditionType.OnlySR => x.Shot.WeaponType == W.SR,
+            PreferTargetconditionType.OnlySG => x.Shot.WeaponType == W.SG,
+            PreferTargetconditionType.OnlyMG => x.Shot.WeaponType == W.MG,
+            PreferTargetconditionType.OnlySMG => x.Shot.WeaponType == W.SMG,
+            _ => true
+        };
+        var candidates = units.Where(x => (x.Side == u.Side) == allies && x.Hp > 0 && Allowed(x));
+        if (p is P.NearAim or P.None && !allies) focus = focus?.Side != u.Side && focus?.Hp > 0 ? focus : Target(u);
+        int Priority(Fighter x) => p switch
+        {
+            P.Attacker or P.AttackerRandom => x.Row.Class == CharacterClassType.Attacker ? 0 : 1,
+            P.Defender or P.DefenderRandom => x.Row.Class == CharacterClassType.Defender ? 0 : 1,
+            P.Supporter or P.SupporterRandom => x.Row.Class == CharacterClassType.Supporter ? 0 : 1,
+            P.HighAttackFirstSelf or P.LowAttackFirstSelf or P.HighHPFirstSelf or P.LowHPFirstSelf
+                or P.HighDefenceFirstSelf or P.LowDefenceFirstSelf => x == u ? 0 : 1,
+            P.HighAttackLastSelf or P.LowAttackLastSelf or P.HighHPLastSelf or P.LowHPLastSelf
+                or P.HighDefenceLastSelf or P.LowDefenceLastSelf => x == u ? 1 : 0,
+            P.NearAim or P.None => x == focus ? 0 : 1,
+            P.NearbyAllyLastSelf => x == u ? 10 : Math.Abs(x.Index-u.Index),
+            _ => 0
+        };
+        int Value(Fighter x) => p switch
+        {
+            P.HighAttack or P.HighAttackFirstSelf or P.HighAttackLastSelf => -Attack(x),
+            P.LowAttack or P.LowAttackFirstSelf or P.LowAttackLastSelf => Attack(x),
+            P.HighDefence or P.HighDefenceFirstSelf or P.HighDefenceLastSelf => -Defense(x),
+            P.LowDefence or P.LowDefenceFirstSelf or P.LowDefenceLastSelf => Defense(x),
+            P.LowHP or P.LowHPFirstSelf or P.LowHPLastSelf => x.Hp,
+            P.HighHP or P.HighHPFirstSelf or P.HighHPLastSelf => -x.Hp,
+            P.HighHPRatio => -HpRatio(x), P.LowHPRatio => HpRatio(x),
+            P.HighMaxHP => -x.MaxHp, P.LowMaxHP => x.MaxHp,
+            P.Random or P.AttackerRandom or P.DefenderRandom or P.SupporterRandom => Roll(1000000),
+            P.Back or P.ReverseSlotOrder => -x.Index,
+            P.NearbyAllyTarget or P.NearbyEnemyTarget => Math.Abs(x.Index%5-u.Index%5),
+            _ => x.Index
+        };
+        return candidates.OrderBy(Priority).ThenBy(Value).Take(Math.Clamp(count,1,5)).ToArray();
+    }
+
+    void Cast(Fighter u, CharacterSkillRecord skill, Fighter? focus = null, bool burst = false)
+    {
+        int V(int i) => (int)Math.Clamp(skill.SkillValueData.ElementAtOrDefault(i)?.SkillValue ?? 0,0,int.MaxValue);
+        void Effects(int[] ids, Fighter? target)
+        {
+            foreach (var id in ids) ApplyId(u,id,target);
         }
-        Effects(skill.BeforeUseFunctionIdList);
-        var target = Target(u, skill.PreferTargetArena == PreferTargetType.None ? skill.PreferTarget : skill.PreferTargetArena);
-        if (target != null)
+        Trigger(u,T.OnSkillUse,focus,skill.Id/100);
+        var type = skill.SkillType;
+        int count = type switch
         {
-            double ratio = Value(0) / 10000d;
-            switch (skill.SkillType)
+            K.InstantAll or K.InstantAllParts or K.InstantCircle or K.InstantCircleSeparate or K.InstantArea => 5,
+            K.SetBuff or K.InstantNumber => V(1),
+            K.InstallBarrier => V(2),
+            _ => 1
+        };
+        var targets = Select(u, skill, focus,count);
+        var main = targets.FirstOrDefault();
+        Effects(skill.BeforeUseFunctionIdList,main);
+        int length = Math.Clamp(skill.DurationValue * 10, 1, Limit);
+        bool shared = skill.BeforeUseFunctionIdList.Concat(skill.BeforeHurtFunctionIdList).Any(id =>
+            GameData.Instance.FunctionRecords.GetValueOrDefault(id)?.FunctionType == F.DamageShareInstant);
+        double ratio = V(0)/10000d;
+        if (burst && type == K.InstantNumber && count == 1) ratio *= 1+u.Stat(F.SingleBurstDamage)/10000d;
+        if (burst && type is K.InstantAll or K.InstantAllParts) ratio *= 1+u.Stat(F.InstantAllBurstDamage)/10000d;
+        bool ignore = u.Has(F.DefIgnoreSkillDamageInstant);
+        void Strike(Fighter v, double multiplier)
+        {
+            if (v.Hp == 0 || u.Hp == 0) return;
+            Effects(skill.BeforeHurtFunctionIdList,v);
+            if (v.Side != u.Side)
             {
-                case CharacterSkillType.InstantAll:
-                case CharacterSkillType.InstantAllParts:
-                case CharacterSkillType.InstantCircle:
-                case CharacterSkillType.InstantArea:
-                    foreach (var v in units)
-                        if (v.Side != u.Side) Hit(u, v, ratio, CupAction.Skill);
-                    break;
-                case CharacterSkillType.InstantNumber:
-                    Hit(u, target, ratio, CupAction.Skill);
-                    int left = Math.Min(Value(1), 5) - 1;
-                    foreach (var v in units)
-                        if (v != target && v.Side != u.Side && v.Hp > 0 && left-- > 0) Hit(u, v, ratio, CupAction.Skill);
-                    break;
-                case CharacterSkillType.InstantSequentialAttack:
-                case CharacterSkillType.TargetingSequentialAttack:
-                    for (int i = 0; i < Math.Clamp(Value(1), 1, 20); i++)
-                        if (Target(u, skill.PreferTargetArena) is { } v) Hit(u, v, ratio, CupAction.Skill);
-                    break;
-                case CharacterSkillType.LaserBeam:
-                case CharacterSkillType.TargetShot:
-                case CharacterSkillType.AimingPenetration:
-                case CharacterSkillType.AimingExplosion:
-                    Hit(u, target, ratio, CupAction.Skill);
-                    break;
-                case CharacterSkillType.InstallBarrier:
-                    foreach (var ally in units)
-                        if (ally.Side == u.Side && ally.Hp > 0)
+                Hit(u,v,multiplier,CupAction.Skill,ignore);
+                Charge(u,1);
+            }
+            Effects(skill.AfterHurtFunctionIdList,v);
+        }
+        switch (type)
+        {
+            case K.SetBuff:
+                foreach (var v in targets) Strike(v,0);
+                break;
+            case K.InstantAll: case K.InstantAllParts: case K.InstantNumber: case K.InstantArea:
+            case K.InstantCircle: case K.InstantCircleSeparate: case K.AimingExplosion: case K.TargetShot:
+            case K.AimingPenetration: case K.InstantLine: case K.MultiTarget:
+                if (shared) targets = units.Where(v => v.Side != u.Side && v.Hp > 0).ToArray();
+                foreach (var v in targets) Strike(v,shared ? ratio/targets.Length : ratio);
+                break;
+            case K.InstantSequentialAttack: case K.TargetingSequentialAttack:
+                int strikes = type == K.TargetingSequentialAttack ? Math.Max(1,u.Stacks(V(1))) : V(1) + u.Stacks(V(4));
+                void Sequence()
+                {
+                    if (Select(u,skill,focus,1).FirstOrDefault() is { } v)
+                        Strike(v,ratio*(1+u.Stat(F.InstantSequentialAttackDamageRatio)/10000d));
+                }
+                Sequence();
+                for (int i=1; i<Math.Clamp(strikes,1,30); i++) Later(i*Math.Clamp(V(2)*10,10,1000),Sequence);
+                break;
+            case K.InstallBarrier:
+                // Shared barrier rows use a single pool. Personal shields have one pool per recipient.
+                if (V(2) == 1 && V(3) == 100) targets = units.Where(x=>x.Side==u.Side && x.Hp>0).ToArray();
+                foreach (var v in targets)
+                {
+                    v.Shield = Math.Max(1,Percent(u.MaxHp,V(1)));
+                    int until = v.ShieldUntil = now+length;
+                    Log(CupAction.Shield,u,v,v.Shield);
+                    Trigger(v,T.OnInstallBarrier,u);
+                    Later(length,() =>
+                    {
+                        if (v.Shield > 0 && v.ShieldUntil == until)
                         {
-                            ally.Shield = (int)Math.Clamp((long)u.Data.Hp * Value(1) / 10000, 0, int.MaxValue);
-                            ally.ShieldUntil = now + Math.Clamp(skill.DurationValue * 10, 100, Limit);
-                            Log(CupAction.Shield, u, ally, ally.Shield);
+                            v.Shield = 0;
+                            Log(CupAction.ShieldEnd,u,v);
                         }
-                    break;
-            }
+                    });
+                }
+                break;
+            case K.ChangeWeapon: case K.AutoFireWeapon: case K.LaunchWeapon: case K.LaserBeam:
+                if (type == K.LaserBeam && main != null) Strike(main,ratio);
+                int shotId = type == K.AutoFireWeapon ? V(1) : V(2);
+                if (GameData.Instance.CharacterShots.TryGetValue(shotId,out var shot))
+                {
+                    if (u.Shot == u.BaseShot) u.OldAmmo = u.Ammo;
+                    u.Shot = shot;
+                    u.ChangedDamage = type == K.LaserBeam ? V(1) : V(0);
+                    u.ChangedRate = type switch { K.LaserBeam => V(3), K.AutoFireWeapon => shot.RateOfFire, _ => V(1) };
+                    u.Rpm = Math.Max(60,u.ChangedRate);
+                    u.ReloadUntil = 0;
+                    u.Ammo = Magazine(u);
+                    u.ShotsLeft = skill.DurationType == DurationType.Shots ? skill.DurationValue : 0;
+                    int serial = ++u.ChangeId;
+                    Log(CupAction.WeaponChange,u,u,shotId);
+                    u.Next = now+Interval(u,false);
+                    if (u.ShotsLeft == 0) Later(length,()=>RestoreWeapon(u,serial));
+                }
+                break;
+            case K.InstallDecoy:
+                u.Decoy = Percent(u.MaxHp,V(0));
+                int expires = u.DecoyUntil = now+length;
+                Log(CupAction.Decoy,u,u,u.Decoy);
+                Later(length,()=>{ if(u.DecoyUntil==expires) u.Decoy=0; });
+                break;
+            case K.Stigma:
+                if (main == null) break;
+                main.Marker = u;
+                main.MarkLimit = Percent(Attack(u),V(0));
+                main.MarkDamage = 0;
+                int end = main.MarkedUntil = now+length;
+                Later(length,()=>{if (main.MarkedUntil==end) Detonate(main);});
+                break;
+            case K.ExplosiveCircuit:
+                Later(length,()=>{ if (Target(u) is { } x) Strike(x,ratio); });
+                break;
+            case K.HealCharge:
+                foreach (var v in targets) Heal(u,v,Percent(u.MaxHp,V(0)));
+                break;
+            case K.HitMonsterGetBuff:
+                ApplyId(u,V(0),main);
+                ApplyId(u,V(1),main);
+                break;
+            case K.TargetHitCountGetBuff:
+                ApplyId(u,V(0),main);
+                break;
+            case K.InstantAllProjectile:
+                // No independently targetable destructible projectiles in this arena model.
+                break;
         }
-        Effects(skill.AfterUseFunctionIdList);
+        Effects(skill.AfterUseFunctionIdList,main);
     }
 
-    // Conditional scripts that are not modelled must never fire as unconditional effects.
-    void Apply(Fighter u, FunctionRecord f)
+    void Detonate(Fighter v)
     {
-        if (f.StatusTriggerType != StatusTriggerType.None || f.StatusTrigger2Type != StatusTriggerType.None ||
-            f.DelayValue > 0 || f.FunctionType == FunctionType.None) return;
-        int value = (int)Math.Clamp(f.FunctionValue, -1000000, 1000000);
-        int duration = f.DurationValue > 0 ? Math.Clamp(f.DurationValue * 10, 1, Limit) : Limit;
-        int until = now + duration;
-        if (f.FunctionType == FunctionType.Resurrection)
-        {
-            var dead = units.FirstOrDefault(v => v.Side == u.Side && v.Hp == 0);
-            if (dead == null) return;
-            dead.Hp = (int)Math.Clamp((long)dead.Data.Hp * value / 10000, 1, dead.Data.Hp);
-            dead.Next = now + 250;
-            teams[u.Side].Alive++;
-            Log(CupAction.Revive, u, dead, dead.Hp);
-            return;
-        }
-        Fighter? target = f.FunctionTarget == FunctionTarget.Target ? Target(u, u.Shot.PreferTargetArena) : null;
-        foreach (var v in units)
-        {
-            if (v.Hp == 0 || !(f.FunctionTarget switch
-            {
-                FunctionTarget.Self => v == u,
-                FunctionTarget.AllCharacter => v.Side == u.Side,
-                FunctionTarget.AllMonster => v.Side != u.Side,
-                FunctionTarget.Target => v == target,
-                _ => false
-            })) continue;
-            switch (f.FunctionType)
-            {
-                case FunctionType.HealCharacter:
-                case FunctionType.StatHpHeal:
-                case FunctionType.FinalStatHpHeal:
-                    int basis = f.FunctionStandard == FunctionStandardType.User ? u.Data.Hp : v.Data.Hp;
-                    int gain = (int)Math.Clamp((long)basis * value / 10000, 0, v.Data.Hp - v.Hp);
-                    v.Hp += gain;
-                    if (gain > 0) Log(CupAction.Heal, u, v, gain);
-                    break;
-                case FunctionType.Damage when v.Side != u.Side:
-                    Hit(u, v, value / 10000d, CupAction.Skill);
-                    break;
-                case FunctionType.StatAtk:
-                    v.AtkBonus = Math.Clamp(value,-9000,50000); v.AtkUntil = until;
-                    Log(CupAction.AttackUp, u, v, duration); break;
-                case FunctionType.StatDef:
-                    v.DefBonus = Math.Clamp(value,-9000,50000); v.DefUntil = until;
-                    Log(CupAction.DefenseUp, u, v, duration); break;
-                case FunctionType.DamageReduction:
-                    v.Reduction = Math.Clamp(Math.Abs(value),0,9500); v.ReduceUntil = until;
-                    Log(CupAction.Reduction, u, v, duration); break;
-                case FunctionType.Stun:
-                    v.Stun = until; Log(CupAction.Stun, u, v, duration); break;
-                case FunctionType.Taunt:
-                    u.Taunt = until; Log(CupAction.Taunt, u, u, duration); return;
-                case FunctionType.ImmuneDamage:
-                case FunctionType.ImmuneDamageMainHP:
-                    v.Immune = until; Log(CupAction.Immune, u, v, duration); break;
-                case FunctionType.Immortal:
-                    v.Immortal = until; Log(CupAction.Immortal, u, v, duration); break;
-            }
-        }
+        if (v.Marker is not { } u) return;
+        v.Marker = null;
+        int damage = v.MarkDamage/Math.Max(1,teams[v.Side].Alive);
+        foreach (var x in units)
+            if (x.Side == v.Side && x.Hp > 0) Lose(u,x,damage,CupAction.Skill,1);
+    }
+
+    void RestoreWeapon(Fighter u, int serial)
+    {
+        if (u.ChangeId != serial) return;
+        u.Shot = u.BaseShot;
+        u.Ammo = Math.Max(1,u.OldAmmo);
+        u.ChangedDamage = u.ChangedRate = u.ShotsLeft = u.ReloadUntil = 0;
+        u.Rpm = Math.Max(60,u.Shot.RateOfFire);
+        u.Next = now + Interval(u,false);
+        Log(CupAction.WeaponReturn,u,u);
+        Trigger(u,T.OnReturnDefaultWeapon);
     }
 }

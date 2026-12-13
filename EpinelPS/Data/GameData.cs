@@ -57,6 +57,11 @@ public class GameData
     public readonly Dictionary<int, ArchiveEventDungeonStageRecord> archiveEventDungeonStageRecords = [];
     [LoadRecord("CashShopTable.json", "Id")]
     public readonly Dictionary<int, CashShopRecord> CashShopRecords = [];
+    [LoadRecord("StateEffectTable.json", "Id")]
+    public readonly Dictionary<int, StateEffectRecord> StateEffects = [];
+    [LoadRecord("StageStatIncreaseTable.json", "Id")]
+    public readonly Dictionary<int, StageStatIncreaseRecord> StageStatIncreases = [];
+
     [LoadRecord("FunctionTable.json", "Id")]
     public readonly Dictionary<int, FunctionRecord> FunctionRecords = [];
 

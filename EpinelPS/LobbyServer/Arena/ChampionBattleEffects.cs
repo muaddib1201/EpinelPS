@@ -1,0 +1,213 @@
+using EpinelPS.Data;
+using F = EpinelPS.Data.FunctionType;
+using T = EpinelPS.Data.TimingTriggerType;
+using S = EpinelPS.Data.StatusTriggerType;
+using K = EpinelPS.Data.CharacterSkillType;
+using P = EpinelPS.Data.PreferTargetType;
+using W = EpinelPS.Data.WeaponType;
+
+namespace EpinelPS.LobbyServer.Arena;
+
+internal sealed partial class ChampionBattle
+{
+    sealed class Effect(Fighter source, FunctionRecord row, int stacks, int amount)
+    {
+        public readonly Fighter Source = source;
+        public readonly FunctionRecord Row = row;
+        public readonly int Cap = StackCap(row);
+        public readonly int Stacks = stacks;
+        public readonly int Amount = amount;
+        public int Remaining = row.DurationValue;
+    }
+
+    static int StackCap(FunctionRecord f) => f.FullCount is > 1 and <= 1000 ? f.FullCount : 1;
+    static int Group(FunctionRecord f) => f.GroupId == 0 ? f.Id : f.GroupId;
+    static int Percent(int basis, int value) => (int)Math.Clamp((long)basis * value / 10000, -100000000, 100000000);
+    static int Attack(Fighter u) => Math.Max(1, u.Data.Attack + u.Stat(F.StatAtk) +
+        Percent(u.MaxHp,u.Stat(F.AtkChangeMaxHpRate)) + Percent(u.Data.Attack, u.Stat(F.AtkChangHpRate) * (10000-HpRatio(u))/100));
+    static int Defense(Fighter u) => Math.Max(0, u.Data.Defense + u.Stat(F.StatDef) +
+        Percent(u.Data.Defense, u.Stat(F.DefChangHpRate) * (10000-HpRatio(u))/100));
+
+    void MaxHealth(Fighter u, int change, bool heal)
+    {
+        int old = u.MaxHp;
+        u.MaxHp = Math.Clamp(old + change, 1, 200000000);
+        Log(CupAction.MaxHp, u, u, u.MaxHp);
+        u.Hp = Math.Min(u.Hp, u.MaxHp);
+        if (heal && u.Hp > 0 && u.MaxHp > old)
+        {
+            u.Hp += u.MaxHp - old;
+            Log(CupAction.Heal, u, u, u.MaxHp - old);
+        }
+    }
+
+    void Remove(Fighter u, int group, Effect? expected = null)
+    {
+        if (!u.Buffs.TryGetValue(group, out var b) || (expected != null && b != expected)) return;
+        u.Buffs.Remove(group);
+        u.Stats[(int)b.Row.FunctionType] -= b.Amount;
+        if (b.Row.FunctionType is F.StatHp or F.StatHpHeal) MaxHealth(u,-b.Amount,false);
+        if (b.Row.FunctionType == F.Stun && !u.Has(F.Stun)) u.Stun = 0;
+        Trigger(u, T.OnFunctionOff, b.Source, group);
+    }
+
+    void ExpireAfter(Fighter u, DurationType type)
+    {
+        List<Effect>? ended = null;
+        foreach (var b in u.Buffs.Values)
+            if (b.Row.DurationType == type && --b.Remaining <= 0) (ended ??= []).Add(b);
+        if (ended != null) foreach (var b in ended) Remove(u, Group(b.Row), b);
+    }
+
+    void Buff(Fighter source, Fighter v, FunctionRecord f, int value, int? setStacks = null)
+    {
+        int id = Group(f);
+        v.Buffs.TryGetValue(id, out var old);
+        int cap = StackCap(f);
+        int stacks = Math.Min(cap, setStacks ?? ((old?.Stacks ?? 0) + 1));
+        if (stacks <= 0) { Remove(v, id); return; }
+        var basis = f.FunctionStandard == FunctionStandardType.User ? source : v;
+        int amount = f.FunctionType switch
+        {
+            F.StatAtk => Percent(basis.Data.Attack, value),
+            F.StatDef => Percent(basis.Data.Defense, value),
+            F.StatHp or F.StatHpHeal => Percent(basis.Data.Hp, value),
+            F.StatAmmo when f.FunctionValueType == FunctionValueType.Percent => Percent(v.Shot.MaxAmmo, value),
+            F.FixStatChargeTime => value + 100000,
+            _ => value == 0 ? 1 : value
+        };
+        int total = (int)Math.Clamp((long)amount * stacks, -100000000, 100000000);
+        var buff = new Effect(source, f, stacks, total);
+        if (old != null) v.Stats[(int)old.Row.FunctionType] -= old.Amount;
+        v.Buffs[id] = buff;
+        v.Stats[(int)f.FunctionType] += total;
+        if (f.FunctionType is F.StatHp or F.StatHpHeal)
+            MaxHealth(v, total-(old?.Amount ?? 0), f.FunctionType == F.StatHpHeal);
+        int duration = f.DurationType switch
+        {
+            DurationType.TimeSec or DurationType.TimeSecBattles or DurationType.TimeSecVer2 or DurationType.TimeSecVer3 =>
+                Math.Clamp(f.DurationValue * 10, 1, Limit),
+            _ => Limit
+        };
+        if (duration < Limit) Later(duration, () => Remove(v, id, buff));
+        if (f.FunctionType == F.Stun) v.Stun = Math.Max(v.Stun, now + duration);
+        CupAction? log = f.FunctionType switch
+        {
+            F.ImmuneDamage or F.ImmuneDamageMainHP => CupAction.Immune,
+            F.Immortal => CupAction.Immortal, F.Hide => CupAction.Stealth,
+            F.StatAtk => CupAction.AttackUp, F.StatDef => CupAction.DefenseUp,
+            F.Stun => CupAction.Stun, F.Taunt or F.Attention => CupAction.Taunt,
+            F.DamageShare => CupAction.Link, F.DamageReduction => CupAction.Reduction,
+            _ => null
+        };
+        if (log.HasValue && (old == null || old.Stacks != stacks)) Log(log.Value, source, v, Math.Min(duration,Limit-now));
+        if (old == null) Trigger(v, T.OnFunctionOn, source, id);
+        if (stacks == cap && (old?.Stacks ?? 0) < cap) Trigger(v, T.OnFullCount, source, id);
+    }
+
+    void Execute(Fighter u, FunctionRecord f, Fighter v)
+    {
+        int value = (int)Math.Clamp(f.FunctionValue, int.MinValue, int.MaxValue);
+        switch (f.FunctionType)
+        {
+            case F.UseCharacterSkillId:
+                if (GameData.Instance.CharacterSkills.TryGetValue(value, out var skill))
+                    Cast(u, skill, v);
+                break;
+            case F.RemoveFunctionGroup: Remove(v, value); break;
+            case F.FunctionOverlapChange:
+                foreach (var b in v.Buffs.Values.Where(x => x.Cap > 1 && x.Row.Buff == BuffType.Buff).ToArray())
+                    if (b.Stacks < b.Cap && value is >= -100 and <= 100)
+                        Buff(b.Source, v, b.Row, (int)b.Row.FunctionValue, b.Stacks + value);
+                break;
+            case F.TargetGroupid:
+                foreach (int key in f.ConnectedFunction)
+                    if (GameData.Instance.FunctionRecords.TryGetValue(key,out var mod) && mod.FunctionType == F.TimingTriggerValueChange)
+                    {
+                        int delta = (int)mod.FunctionValue;
+                        v.Modifiers[value] = v.Modifiers.GetValueOrDefault(value) + delta;
+                        if (mod.DurationValue > 0) Later(mod.DurationValue*10, () => v.Modifiers[value] -= delta);
+                    }
+                break;
+            case F.HealCharacter:
+                int basis = f.FunctionStandard == FunctionStandardType.User ? u.MaxHp : v.MaxHp;
+                int gain = Percent(basis,value);
+                if (f.DurationType == DurationType.TimeSec && f.DurationValue >= 100)
+                    for (int t = 1000; t <= Math.Min(Limit,f.DurationValue*10); t+=1000)
+                        Later(t, () => Heal(u, v, gain));
+                else Heal(u,v,gain);
+                break;
+            case F.ChangeCurrentHpValue:
+                if (value >= 0) Heal(u,v,Percent(v.MaxHp,value));
+                else
+                {
+                    int before = HpRatio(v), cost = Math.Min(v.Hp-1,Percent(v.MaxHp,-value));
+                    if (cost <= 0) break;
+                    v.Hp -= cost;
+                    Log(CupAction.HpCost,u,v,cost);
+                    LowHealth(v,before);
+                }
+                break;
+            case F.Resurrection:
+                if (v.Hp != 0) break;
+                v.Hp = Math.Clamp(Percent(v.MaxHp,value),1,v.MaxHp);
+                v.Next = now + 250;
+                v.Stun = 0;
+                teams[v.Side].Alive++;
+                Log(CupAction.Revive, u, v, v.Hp);
+                Trigger(v,T.OnResurrection);
+                break;
+            case F.HealCover: case F.CoverResurrection:
+                if (v.Cover > 0 || f.FunctionType == F.CoverResurrection)
+                    v.Cover = Math.Clamp(v.Cover+Percent(v.Data.Hp/2,value),0,v.Data.Hp/2);
+                break;
+            case F.Damage: case F.DefIgnoreDamage: case F.ProjectileExplosionDamage: case F.ProjectileDamage:
+                if (v.Side != u.Side)
+                {
+                    bool counter = f.TimingTriggerType is T.OnHurtCount or T.OnHurtRatio;
+                    Hit(u,v,value / 10000d, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage);
+                    Charge(u,1);
+                }
+                break;
+            case F.DurationDamage:
+                for (int t=1000;t<=Math.Min(Limit,f.DurationValue*10);t+=1000)
+                    Later(t, () => Hit(u,v,value/10000d * (1+u.Stat(F.DurationDamageRatio)/10000d),CupAction.Skill));
+                break;
+            case F.BurstGaugeCharge: case F.GainUltiGauge:
+                if (teams[v.Side].Step == 0)
+                {
+                    var team = teams[v.Side];
+                    team.Energy = Math.Clamp(team.Energy + Percent(Gauge,value), 0, Gauge);
+                    Log(CupAction.Gauge,u,v,team.Energy / 100);
+                }
+                break;
+            case F.ChangeCoolTimeAll: case F.ChangeCoolTimeUlti: case F.ChangeCoolTimeSkill1: case F.ChangeCoolTimeSkill2:
+                if (f.FunctionType is F.ChangeCoolTimeUlti or F.ChangeCoolTimeAll)
+                    v.Cooldown = Math.Max(now,v.Cooldown+value*10);
+                foreach (var a in v.Actives)
+                    if (f.FunctionType == F.ChangeCoolTimeAll ||
+                        f.FunctionType == (a.Slot == 1 ? F.ChangeCoolTimeSkill1 : F.ChangeCoolTimeSkill2))
+                        a.Ready = Math.Max(now,a.Ready + value*10);
+                break;
+            case F.IncBurstDuration: teams[v.Side].ExtraDuration += value * 10; break;
+            case F.GainAmmo: case F.AddTeamAmmo: case F.AllAmmo:
+                int max = Magazine(v);
+                int n = f.FunctionValueType == FunctionValueType.Percent ? Percent(max,value) : value;
+                v.Ammo = f.FunctionType == F.AllAmmo ? max : Math.Clamp(v.Ammo+n,0,max);
+                break;
+            case F.BuffRemove: case F.DebuffRemove:
+                foreach (var b in v.Buffs.Values.Where(x => x.Row.Buff == (f.FunctionType == F.BuffRemove ? BuffType.Buff : BuffType.DeBuff)
+                    && (int)x.Row.BuffRemove == 1).Take(value > 0 ? value : int.MaxValue).ToArray())
+                {
+                    Remove(v, Group(b.Row), b);
+                    Log(CupAction.Cleanse, u, v);
+                }
+                break;
+            case F.Stun when v.Has(F.ImmuneStun): break;
+            case F.CycleUse: case F.TimingTriggerValueChange: case F.DamageShareInstant: break;
+            default:
+                if ((int)f.FunctionType < v.Stats.Length) Buff(u,v,f,value);
+                break;
+        }
+    }
+}

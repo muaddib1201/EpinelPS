@@ -1,0 +1,207 @@
+using EpinelPS.Data;
+using F = EpinelPS.Data.FunctionType;
+using T = EpinelPS.Data.TimingTriggerType;
+using S = EpinelPS.Data.StatusTriggerType;
+using K = EpinelPS.Data.CharacterSkillType;
+using P = EpinelPS.Data.PreferTargetType;
+using W = EpinelPS.Data.WeaponType;
+
+namespace EpinelPS.LobbyServer.Arena;
+
+internal sealed partial class ChampionBattle
+{
+    static V? AtLevel<V>(Dictionary<int,V> table, int id, int level) where V : class =>
+        id <= 0 ? null : table.GetValueOrDefault(id + Math.Clamp(level, 1, 10) - 1) ?? table.GetValueOrDefault(id);
+
+    // A state effect is a container, not a FunctionId. Its functions already carry their level.
+    static void LoadSkill(Fighter u, int slot, TableType table, int id, int level)
+    {
+        var db = GameData.Instance;
+        if (table == TableType.CharacterSkill)
+        {
+            if (AtLevel(db.CharacterSkills, id, level) is { } ability)
+                u.Actives.Add(new(slot, ability));
+            return;
+        }
+        if (table != TableType.StateEffect || AtLevel(db.StateEffects, id, level) is not { } state) return;
+        foreach (int key in state.Functions.Select(x => x.Function).Concat(state.UseFunctionIdList)
+                     .Concat(state.HurtFunctionIdList).Where(x => x > 0).Distinct())
+        {
+            if (!db.FunctionRecords.TryGetValue(key, out var f)) continue;
+            var trigger = f.TimingTriggerType == T.None ? T.OnStart : f.TimingTriggerType;
+            if (!u.Passives.TryGetValue(trigger, out var list)) u.Passives.Add(trigger, list = []);
+            list.Add(f);
+        }
+    }
+
+    void Repeat(Fighter u, FunctionRecord f) => Later(Math.Max(50, f.TimingTriggerValue * 10), () =>
+    {
+        if (u.Hp > 0) Apply(u, f, u);
+        Repeat(u, f);
+    });
+
+    void TeamTrigger(int side, T trigger, Fighter? target = null, int key = 0)
+    {
+        for (int i = 5 * side; i < 5 * side + 5; i++)
+            Trigger(units[i], trigger, target, key);
+    }
+
+    void Trigger(Fighter u, T trigger, Fighter? target = null, int key = 0, int count = 1)
+    {
+        if ((u.Hp == 0 && trigger != T.OnDead) || !u.Passives.TryGetValue(trigger, out var list)) return;
+        foreach (var f in list)
+        {
+            int value = f.TimingTriggerValue + u.Modifiers.GetValueOrDefault(f.GroupId);
+            int times = 1;
+            switch (trigger)
+            {
+                case T.OnEnterBurstStep: case T.OnFunctionOn: case T.OnFunctionOff:
+                case T.OnFullCount: case T.OnSkillUse: case T.OnBurstSkillStep:
+                    if (value != key) continue;
+                    break;
+                case T.OnHurtRatio: case T.OnShotRatio: case T.OnKillRatio: case T.OnFullChargeHit:
+                case T.OnLastAmmoUse: case T.OnEndFullBurst:
+                    if (value is > 0 and < 10000 && Roll(10000) >= value) continue;
+                    break;
+                case T.OnHitNum: case T.OnHurtCount: case T.OnUseAmmo: case T.OnUseTeamAmmo:
+                case T.OnCriticalHitNum: case T.OnPelletHitNum: case T.OnFullChargeNum:
+                case T.OnFullChargeHitNum: case T.OnFullChargeShotNum: case T.OnBurstSkillUseNum:
+                    int n = u.Counts.GetValueOrDefault(f.Id) + count;
+                    times = n / Math.Max(1, value);
+                    u.Counts[f.Id] = n % Math.Max(1, value);
+                    break;
+                case T.OnTeamHpRatioUnder: case T.OnHpRatioUnder:
+                    if (target == null || key <= value || HpRatio(target) > value) continue;
+                    break;
+                case T.OnTeamHpRatioUp: case T.OnHpRatioUp:
+                    if (target == null || key >= value || HpRatio(target) < value) continue;
+                    break;
+            }
+            for (int i = 0; i < times; i++) Apply(u, f, target);
+        }
+    }
+
+    static int HpRatio(Fighter v) => (int)(10000L * v.Hp / v.MaxHp);
+    bool HasStep(Fighter u, int step, bool excludeSelf) =>
+        units.Any(x => x.Side == u.Side && x.Hp > 0 && (!excludeSelf || u != x) &&
+            (x.Data.Burst == step || x.Data.Burst == (int)BurstStep.AllStep));
+
+    bool Condition(Fighter u, Fighter v, S kind, FunctionStandardType standard, long value)
+    {
+        if (kind == S.None) return true;
+        var x = standard == FunctionStandardType.User ? u : v;
+        int id = (int)value;
+        int Squad() => units.Count(y => y.Side == u.Side && y.Hp > 0 && y.Row.Squad == u.Row.Squad);
+        int Alive() => teams[x.Side].Alive;
+        return kind switch
+        {
+            S.IsFunctionOn => x.Stacks(id) > 0,
+            S.IsFunctionOff => x.Stacks(id) == 0,
+            S.IsFullCount => x.Buffs.TryGetValue(id, out var b) && b.Stacks >= b.Cap,
+            S.IsFunctionBuffCheck => x.Buffs.Values.Any(b => (int)b.Row.FunctionType == id && b.Row.Buff == BuffType.Buff),
+            S.IsFunctionDebuffCheck => x.Buffs.Values.Any(b => (int)b.Row.FunctionType == id && b.Row.Buff == BuffType.DeBuff),
+            S.IsAlive => x.Hp > 0,
+            S.IsHpRatioUnder => HpRatio(x) <= id,
+            S.IsHpRatioUp => HpRatio(x) >= id,
+            S.IsAmmoCount => x.Ammo == id,
+            S.IsAmmoCountUnder => x.Ammo <= id,
+            S.IsAmmoCountUp => x.Ammo >= id,
+            S.IsAmmoRatioUnder => 10000L*x.Ammo <= (long)id*Magazine(x),
+            S.IsAmmoRatioUp => 10000L*x.Ammo >= (long)id*Magazine(x),
+            S.IsSameSqaudUp => Squad() >= id,
+            S.IsSameSqaudUnder => Squad() <= id,
+            S.IsSameSqaudCount => Squad() == id,
+            S.IsSameSqaud => x.Row.Squad == u.Row.Squad,
+            S.IsShooterCount => Alive() == id,
+            S.IsShooterUnder => Alive() <= id,
+            S.IsShooterUp => Alive() >= id,
+            S.IsCheckMonster => teams[1-u.Side].Alive == id,
+            S.IsCheckMonsterUnder => teams[1-u.Side].Alive <= id,
+            S.IsCheckTeamDeadNumUp => 5-Alive() >= id,
+            S.IsCheckTeamDeadNumUnder => 5-Alive() <= id,
+            S.IsCheckEnemyNikke => x.Side != u.Side,
+            S.IsBurstStepState => teams[u.Side].Step == id,
+            S.IsBurstSkillStep or S.IsBurstStepCheck => x.Step == id,
+            S.IsCheckTeamBurstNextStep => HasStep(u, id, false),
+            S.IsNotCheckTeamBurstNextStep => !HasStep(u, id, false),
+            S.IsCheckTeamBurstNextStepExSelf => HasStep(u, id, true),
+            S.IsNotCheckTeamBurstNextStepExSelf => !HasStep(u, id, true),
+            S.IsBurstMember => x.BurstCount > 0,
+            S.IsNotBurstMember => x.BurstCount == 0,
+            S.IsWeaponType => (int)x.Shot.WeaponType == id,
+            S.IsSearchElementId => x.Row.ElementId.Contains(id),
+            S.IsClassType => (int)x.Row.Class == id,
+            S.IsStun => x.Stun > now,
+            S.IsHaveBarrier => x.Shield > 0,
+            S.IsNotHaveBarrier => x.Shield == 0,
+            S.IsHaveDecoy => x.Decoy > 0,
+            S.IsHaveCover => x.Cover > 0,
+            S.IsNotHaveCover => x.Cover == 0,
+            S.IsCaster => x == u,
+            S.IsCheckPosition => x.Index % 5 + 1 == id,
+            S.IsFullCharge => x.Shot.ChargeTime > 0,
+            S.IsCheckCharacter or S.IsCharacter => x.Row.NameCode == id || x.Row.ResourceId == id,
+            _ => false
+        };
+    }
+
+    // Chains can point back to the same skill (e.g. on-healed and counterattack).
+    // Block only current re-entrancy, not later independent hits in the same frame.
+    readonly HashSet<(int Unit,int Function)> resolving = [];
+    void ApplyId(Fighter u, int id, Fighter? target)
+    {
+        if (id != 0 && GameData.Instance.FunctionRecords.TryGetValue(id, out var f)) Apply(u, f, target);
+    }
+
+    void Apply(Fighter u, FunctionRecord f, Fighter? target, bool delayed = false)
+    {
+        if (resolving.Count >= 32 || !resolving.Add((u.Index, f.Id))) return;
+        try
+        {
+            if (f.DelayType == DurationType.TimeSec && f.DelayValue > 0 && !delayed)
+            {
+                Later(f.DelayValue * 10, () => { if (u.Hp > 0) Apply(u, f, target, true); });
+                return;
+            }
+            bool applied = false;
+            void One(Fighter v)
+            {
+                if (v.Hp == 0 && f.FunctionType != F.Resurrection && f.TimingTriggerType != T.OnDead) return;
+                if (!Condition(u,v,f.StatusTriggerType,f.StatusTriggerStandard,f.StatusTriggerValue) ||
+                    !Condition(u,v,f.StatusTrigger2Type,f.StatusTrigger2Standard,f.StatusTrigger2Value)) return;
+                if (v.Side != u.Side && f.Buff == BuffType.DeBuff && v.Has(F.DebuffImmune)) return;
+                if (f.LimitValue > 0 && u.Uses.GetValueOrDefault(f.Id) >= f.LimitValue) return;
+                applied = true;
+                Execute(u, f, v);
+            }
+            if (f.FunctionType == F.Resurrection)
+            {
+                var dead = units.Where(x => x.Side == u.Side && x.Hp == 0).OrderByDescending(Attack).FirstOrDefault();
+                if (dead != null) One(dead);
+            }
+            else if (f.FunctionTarget is FunctionTarget.AllCharacter or FunctionTarget.AllMonster or FunctionTarget.AllCharacterCover)
+            {
+                int start = (f.FunctionTarget == FunctionTarget.AllMonster ? 1-u.Side : u.Side) * 5;
+                for (int i = start; i < start+5; i++) One(units[i]);
+            }
+            else if (f.FunctionTarget is FunctionTarget.Target or FunctionTarget.TargetCover)
+            {
+                if ((target ?? Target(u)) is { } t) One(t);
+            }
+            else One(u);
+
+            if (!applied) return;
+            if (f.LimitValue > 0) u.Uses[f.Id] = u.Uses.GetValueOrDefault(f.Id) + 1;
+            var children = f.ConnectedFunction;
+            if (f.FunctionType == F.CycleUse)
+            {
+                var options = children.Where(id => id != 0).ToArray();
+                int cycle = u.Uses.GetValueOrDefault(f.Id);
+                if (options.Length > 0) ApplyId(u, options[cycle % options.Length], target);
+                u.Uses[f.Id] = cycle + 1;
+            }
+            else foreach (int id in children) ApplyId(u, id, target);
+        }
+        finally { resolving.Remove((u.Index, f.Id)); }
+    }
+}

@@ -7,7 +7,8 @@ namespace EpinelPS.Models;
 public enum CupAction : byte
 {
     Hit, Critical, Skill, Heal, Shield, Absorb, Revive, Down, Reload, Burst, FullBurst,
-    Stun, Taunt, Immune, AttackUp, DefenseUp, Reduction, Immortal, ShieldEnd
+    Stun, Taunt, Immune, AttackUp, DefenseUp, Reduction, Immortal, ShieldEnd,
+    MaxHp, HpCost, Link, Counter, WeaponChange, WeaponReturn, Stealth, Gauge, Cleanse, Decoy, ActiveSkill, CoverBreak
 }
 
 public sealed record CupUnit(int Tid, int Costume, int Power, int Burst, int Hp, int Attack, int Defense,
@@ -16,7 +17,7 @@ public readonly record struct CupEvent(int Ms, CupAction Kind, int Source, int T
 public sealed record CupReplay(int Round, int Level, uint Seed, int Duration, bool RedWon, string Reason,
     CupUnit[] Units, List<CupEvent> Events)
 {
-    public int Version => 1;
+    public int Version { get; init; } = 2;
     // A season has up to 795 rounds. Store the actual event stream once, in the
     // same transaction as the score. Page reads never need to re-run a recorded battle.
     public byte[] Pack()
@@ -51,7 +52,8 @@ public sealed record CupReplay(int Round, int Level, uint Seed, int Duration, bo
     {
         using var zip = new GZipStream(new MemoryStream(payload), CompressionMode.Decompress);
         using var r = new BinaryReader(zip);
-        if (r.ReadByte() != 1) throw new InvalidDataException("Unknown cup replay version");
+        int version = r.ReadByte();
+        if (version is not (1 or 2)) throw new InvalidDataException("Unknown cup replay version");
         int round = r.ReadInt32(), level = r.ReadInt32();
         uint seed = r.ReadUInt32();
         int duration = r.ReadInt32();
@@ -75,7 +77,7 @@ public sealed record CupReplay(int Round, int Level, uint Seed, int Duration, bo
             events.Add(new(ms, kind, pair / 10, pair % 10, amount));
         }
         if (zip.ReadByte() != -1) throw new InvalidDataException("Trailing cup replay data");
-        return new(round, level, seed, duration, redWon, reason, units, events);
+        return new(round, level, seed, duration, redWon, reason, units, events) { Version = version };
     }
 }
 
