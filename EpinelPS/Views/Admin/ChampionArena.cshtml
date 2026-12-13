@@ -227,7 +227,11 @@
                                 }
                                 @foreach (var r in m.Rounds)
                                 {
-                                    <p>第 @r.Round 局　@r.RedPower.ToString("N0") 对 @r.BluePower.ToString("N0")　<b>@players[r.Winner].Name 胜</b></p>
+                                    <p>第 @r.Round 局　@r.RedPower.ToString("N0") 对 @r.BluePower.ToString("N0")　<b>@players[r.Winner].Name 胜</b>
+                                        <a href="/admin/ChampionArena/Replay/@m.MatchId/@r.Round" target="_blank" rel="noopener">
+                                            @(r.Recording == null ? "重新模拟" : "观看回放")
+                                        </a>
+                                    </p>
                                 }
                             </details>
                         }

@@ -10,6 +10,50 @@ using Paseto.Builder;
 
 internal static class ChampionAdminChecks
 {
+    static void CheckRounds(ChampionSeason cup)
+    {
+        int rounds = 0, size = 0, bursts = 0, total = 0;
+        foreach (var match in cup.Matches)
+        foreach (var r in match.Rounds)
+        {
+            var payload = r.Recording ?? throw new Exception("No recording");
+            var fight = CupReplay.Unpack(payload);
+            size += payload.Length;
+            rounds++;
+            total += fight.Events.Count;
+            Check(fight.Round == r.Round && fight.RedWon == (r.Winner == match.Red) &&
+                fight.Units.Take(5).Sum(u => u.Power) == r.RedPower && fight.Units.Skip(5).Sum(u => u.Power) == r.BluePower,
+                "stored lineup or winner differs from recording");
+            var hp = fight.Units.Select(u => u.Hp).ToArray();
+            int t = 0;
+            foreach (var e in fight.Events)
+            {
+                Check(e.Ms >= t && e.Ms <= fight.Duration, "bad event time");
+                t = e.Ms;
+                if (e.Kind == CupAction.Burst)
+                {
+                    bursts++;
+                    var unit = fight.Units[e.Source];
+                    Check(hp[e.Source] > 0 && (unit.Burst == e.Amount || unit.Burst == 5), "invalid burst step");
+                }
+                if (e.Kind is CupAction.Hit or CupAction.Critical or CupAction.Skill) hp[e.Target] -= e.Amount;
+                if (e.Kind is CupAction.Heal or CupAction.Revive) hp[e.Target] += e.Amount;
+                Check(hp[e.Target] >= 0 && hp[e.Target] <= fight.Units[e.Target].Hp, "HP out of range");
+                if (e.Kind == CupAction.Down) Check(hp[e.Target] == 0, "down without lethal damage");
+            }
+            int delta = hp.Take(5).Count(x => x > 0) - hp.Skip(5).Count(x => x > 0);
+            if (delta != 0) Check((delta > 0) == fight.RedWon, "wrong winner after playback");
+            else
+            {
+                var ratios = hp.Select((v,i) => (double)v / fight.Units[i].Hp).ToArray();
+                if (ratios.Take(5).Sum() != ratios.Skip(5).Sum())
+                    Check((ratios.Take(5).Sum() > ratios.Skip(5).Sum()) == fight.RedWon, "timeout winner mismatch");
+            }
+        }
+        Check(rounds >= 159*3 && bursts > 0, "incomplete season or burst never triggered");
+        Console.WriteLine($"PASS: champion playback verified {rounds} rounds, {total} events, {bursts} burst steps, {size} bytes");
+    }
+
     public static async Task Run(Uri address, Func<CoreInfo> state, ArenaClock clock, string save,
         Action reload, Func<Task<ResGetChampionArena>> readEntry)
     {
@@ -103,6 +147,32 @@ internal static class ChampionAdminChecks
             int played = i switch { < 2 => 0, < 5 => 96, < 8 => 128, < 11 => 144, < 16 => 152, < 19 => 156, < 24 => 158, _ => 159 };
             Check(Cup().Matches.Count(m => m.Winner != 0) == played, $"wrong winners at {types[i]}");
             string page = await Page(i);
+            if (i == 2)
+            {
+                var m = Cup().Matches.First();
+                var round = m.Rounds[0];
+                string route = path + "/Replay/" + Convert.ToHexString(m.Id) + "/1";
+                Check(page.Contains(route), "missing round replay link");
+                http.DefaultRequestHeaders.Authorization = null;
+                Check((await http.GetAsync(route)).StatusCode == HttpStatusCode.Unauthorized, "unprotected replay");
+                http.DefaultRequestHeaders.Authorization = auth;
+                Check((await http.GetAsync(route + "7")).StatusCode == HttpStatusCode.NotFound, "nonexistent round");
+                var recording = await http.GetStringAsync(route);
+                Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
+                    recording.Contains("id=\"seek\"") && !recording.Contains("Csn"), "recording not rendered or private identifier exposed");
+                try
+                {
+                    m.Rounds[0] = round with { Recording = null };
+                    var preview = await http.GetStringAsync(route);
+                    Check(preview.Contains("\"Preview\":true") && preview == await http.GetStringAsync(route) &&
+                        m.Rounds[0].Recording == null && m.Rounds[0].Winner == round.Winner, "legacy preview mutated result or rerolled");
+                    m.Rounds[0] = round with { Recording = [1,2,3] };
+                    Check((await http.GetAsync(route)).StatusCode == HttpStatusCode.Conflict, "corrupt record accepted");
+                }
+                finally { m.Rounds[0] = round; }
+                Console.WriteLine("PASS: champion recording authorization, missing, corrupt, legacy and deterministic preview");
+            }
+            if (i == 24) CheckRounds(Cup());
             if (i == 1) Check(page.Contains("触发小组赛"), "missing trigger");
             if (i == 2) Check(page.Contains("公布小组赛结果") && Cup().Matches.Count == 96, "league battle produced premature bracket");
             if (i == 3) Check(page.Contains("开放 64 强应援") && Cup().Matches.Count == 128, "league draw");

@@ -12,6 +12,22 @@ public partial class AdminController
         return View(ArenaService.ChampionDashboard(ScheduleNowUtc));
     }
 
+    [HttpGet("ChampionArena/Replay/{matchId}/{round:int}"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult ChampionReplay(string matchId, int round)
+    {
+        if (!CheckAuth(HttpContext)) return Unauthorized();
+        try
+        {
+            var replay = ArenaService.ReadCupReplay(matchId, round);
+            return replay == null ? NotFound() : View(replay);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException)
+        {
+            _logger.LogWarning(ex, "Invalid champion recording {MatchId} round {Round}", matchId, round);
+            return Conflict("Unable to decode the recorded round.");
+        }
+    }
+
     [HttpPost("ChampionArena/Advance"), ValidateAntiForgeryToken]
     public IActionResult AdvanceChampionArena([FromForm] long? season, [FromForm] int? current, [FromForm] int? target, [FromForm] int? phaseCount)
     {

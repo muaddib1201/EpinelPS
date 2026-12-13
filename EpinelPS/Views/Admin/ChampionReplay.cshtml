@@ -1,0 +1,175 @@
+@model CupReplayPage
+@{
+    Layout = null;
+    var fight = Model.Battle;
+    var heading = Model.Size == 0 ? "小组赛" : Model.Size == 2 ? "决赛" : $"{Model.Size} 强";
+    var data = System.Text.Json.JsonSerializer.Serialize(Model, new System.Text.Json.JsonSerializerOptions
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    });
+}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>第 @fight.Round 局 · @Model.Red 对 @Model.Blue</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121622;color:#eef3fa;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(980px,96%);margin:auto;padding:22px 0}
+nav,.line,header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+a{color:#92d7ff}button,select{cursor:pointer;color:inherit;background:#29354b;border:1px solid #425471;border-radius:7px;font:inherit;padding:7px 13px}
+button:hover,select:hover{border-color:#96cff8}
+h1{font-size:clamp(20px,3vw,28px);margin:14px 0 5px}
+h2{font-size:18px;margin:0;padding:8px 0;color:var(--team)}
+small,footer,.stat,nav{color:#adc0d6;font-size:13px}
+aside{color:#ffe09e;padding:9px 13px;margin:12px 0;background:#342e27;border-left:3px solid #ebb355}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+section,article{background:#1b2333;border-radius:10px;padding:13px 18px}
+section{--team:#ff9d98}
+section+section{--team:#79d7ff}
+.unit{border-top:1px solid #344157;padding:9px 0;overflow-wrap:anywhere}
+.bar{height:6px;background:#3c4a60;margin:5px 0;border-radius:4px;overflow:hidden}
+.bar i{display:block;background:var(--team);height:100%;width:100%}
+.down{opacity:.49}
+article{margin:14px 0}
+#play{background:#7ee4e5;color:#062731;font-weight:bold;min-width:84px}
+input{width:100%;margin:16px 0;accent-color:#7ee4e5;cursor:pointer}
+#timeline{max-height:216px;overflow:auto;margin-top:8px}
+#timeline button{width:100%;text-align:left;background:transparent;border:0;border-radius:0;border-top:1px solid #344157;font-size:14px}
+#timeline button.active{background:#354763;color:#aaf8f1}
+#result{color:#86ebd9;font-weight:bold}
+@@media(max-width:640px){
+.grid{gap:6px}section,article{padding:9px}.stat,small{font-size:11px}body{font-size:13px}
+.unit .line,h2.line{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unit b,h2 span{display:block;overflow:hidden;text-overflow:ellipsis}
+header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
+}
+</style>
+</head>
+<body><main>
+<nav><a href="/admin/ChampionArena">← 冠军竞技场</a><span>@heading · 第 @Model.Index 场 · Lv.@fight.Level</span>
+<button id="export">下载回放数据</button></nav>
+<header><h1>第 @fight.Round 局 · @(Model.Preview ? "重新模拟" : "战斗回放")</h1><span id="result" role="status"></span></header>
+@if (Model.Preview)
+{
+    <aside>旧比赛未保存过程，原胜者为 @(Model.OriginalRedWon ? Model.Red : Model.Blue)。本次按当时阵容和战力估算属性，模拟结果不影响赛程或奖励。</aside>
+}
+<div class="grid">
+@for (int side = 0; side < 2; side++)
+{
+    <section>
+    <h2 class="line"><span>@(side == 0 ? Model.Red : Model.Blue)</span><small id="alive-@side"></small></h2>
+    @for (int slot = 0; slot < 5; slot++)
+    {
+        int index = side*5+slot;
+        var unit = fight.Units[index];
+        var step = unit.Burst == 5 ? "全" : unit.Burst.ToString();
+        <div class="unit" title="攻击 @unit.Attack　防御 @unit.Defense　技能 @unit.Skill1 / @unit.Skill2 / @unit.Ultimate">
+            <div class="line"><b>@(slot+1)　@Model.Names[index]</b><small>爆裂 @step · @unit.Power.ToString("N0")</small></div>
+            <div class="bar"><i></i></div>
+            <div class="stat line"><span></span><span></span></div>
+        </div>
+    }
+    </section>
+}
+</div>
+<article>
+<header>
+<button id="play">播放</button><button id="back">上个节点</button><button id="next">下个节点</button>
+<select id="speed" aria-label="播放速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<output id="clock"></output>
+</header>
+<input type="range" id="seek" min="0" max="@fight.Duration" step="1" value="0" aria-label="回放进度"/>
+<div class="line"><b>战斗记录</b><select id="filter" aria-label="事件筛选"><option value="key">关键节点</option><option value="all">全部事件</option></select></div>
+<div id="timeline"></div>
+</article>
+<footer>本地模拟 v@(fight.Version) · @fight.Events.Count 条事件 · 同时刻的动作按记录顺序处理。超时依次比较存活人数、剩余生命比例总和，仍相同则按种子决胜。</footer>
+</main>
+<script id="record" type="application/json">@Html.Raw(data)</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), record=JSON.parse($('record').textContent), battle=record.Battle;
+const rows=[...document.querySelectorAll('.unit')], events=battle.Events, duration=battle.Duration;
+const label={Hit:'命中',Critical:'暴击',Skill:'技能伤害',Heal:'治疗',Shield:'护盾',Absorb:'护盾吸收',Revive:'复活',Down:'击倒',Reload:'换弹',Burst:'爆裂',FullBurst:'全爆裂',Stun:'眩晕',Taunt:'嘲讽',Immune:'免伤',AttackUp:'攻击变化',DefenseUp:'防御变化',Reduction:'减伤',Immortal:'不屈',ShieldEnd:'护盾结束'};
+const reason={elimination:'全员退场',survivors:'存活人数',health:'剩余生命比例',tiebreak:'同分决胜'};
+const num=n=>n.toLocaleString('zh-CN'), seconds=n=>(n/1000).toFixed(2)+' s';
+const who=i=>(i<5?'红':'蓝')+(i%5+1)+' '+record.Names[i];
+const keys=events.filter(e=>['Down','Revive','Burst','FullBurst','Shield','Immune','Stun','Taunt','Immortal'].includes(e.Kind));
+const times=[...new Set([0,...keys.map(e=>e.Ms),duration])];
+
+let at=0, playing=false, prev=0, cursor=0, hp, shield, damage, list, active=-2, raf=0;
+function reset(){
+    cursor=0; hp=battle.Units.map(u=>u.Hp); shield=hp.map(()=>0); damage=hp.map(()=>0);
+}
+function describe(e){
+    const n=['Hit','Skill','Critical','Heal','Shield','Absorb','Revive','Burst'].includes(e.Kind);
+    return seconds(e.Ms)+'　'+who(e.Source)+' · '+label[e.Kind]+(e.Source===e.Target?'':' → '+who(e.Target))+
+        (e.Amount?'　'+(n?num(e.Amount):seconds(e.Amount)):'');
+}
+function timeline(){
+    const box=$('timeline');
+    let i=list.findLastIndex(e=>e.Ms<=at);
+    if(i===active)return;
+    active=i;
+    box.replaceChildren();
+    for(const e of list.slice(Math.max(0,i-4),i+12)){
+        const b=document.createElement('button');
+        b.textContent=describe(e);
+        if(e===list[i])b.className='active';
+        b.onclick=()=>jump(e.Ms);
+        box.append(b);
+    }
+    if(!list.length)box.textContent='本局没有关键节点，可切换至全部事件。';
+    box.scrollTop=0;
+}
+function render(time){
+    if(time<at)reset();
+    at=Math.min(duration,Math.max(0,time));
+    while(cursor<events.length&&events[cursor].Ms<=at){
+        const {Kind:k,Target:t,Source:s,Amount:n}=events[cursor++];
+        if(['Hit','Critical','Skill'].includes(k)){hp[t]-=n;damage[s]+=n;}
+        if(k==='Heal'||k==='Revive')hp[t]+=n;
+        if(k==='Shield')shield[t]=n;
+        if(k==='Absorb')shield[t]-=n;
+        if(k==='ShieldEnd')shield[t]=0;
+    }
+    rows.forEach((el,i)=>{
+        el.classList.toggle('down',hp[i]===0);
+        el.querySelector('i').style.width=100*hp[i]/battle.Units[i].Hp+'%';
+        const [life,score]=el.querySelectorAll('.stat span');
+        life.textContent=hp[i]?'HP '+num(hp[i])+(shield[i]?' + '+num(shield[i]):''):'已退场';
+        score.textContent='伤害 '+num(damage[i]);
+    });
+    for(let i=0;i<2;i++)$('alive-'+i).textContent='存活 '+hp.slice(i*5,i*5+5).filter(v=>v>0).length+' / 5';
+    $('clock').textContent=seconds(at)+' / '+seconds(duration);
+    $('seek').value=at;
+    $('result').textContent=at>=duration?(battle.RedWon?record.Red:record.Blue)+' 胜 · '+reason[battle.Reason]:'';
+    timeline();
+}
+function pause(){playing=false;cancelAnimationFrame(raf);$('play').textContent=at>=duration?'重播':'播放';}
+function jump(t){render(t);pause();}
+function frame(ts){
+    if(!playing)return;
+    if(ts-prev>=30){render(at+(ts-prev)*Number($('speed').value));prev=ts;}
+    if(at>=duration)pause();else raf=requestAnimationFrame(frame);
+}
+$('play').onclick=()=>{
+    if(playing)return pause();
+    if(at>=duration)render(0);
+    playing=true;prev=performance.now();$('play').textContent='暂停';raf=requestAnimationFrame(frame);
+};
+$('seek').oninput=e=>jump(Number(e.target.value));
+$('back').onclick=()=>jump(times.findLast(t=>t<at)??0);
+$('next').onclick=()=>jump(times.find(t=>t>at)??duration);
+$('filter').onchange=()=>{list=$('filter').value==='key'?keys:events;active=-2;timeline();};
+$('export').onclick=()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(record)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=(record.Preview?'simulation-':'replay-')+record.MatchId+'-'+battle.Round+'.json';
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+};
+list=keys;reset();render(0);
+</script>
+</body></html>
