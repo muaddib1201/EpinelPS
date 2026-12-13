@@ -179,7 +179,7 @@ internal static class ChampionAdminChecks
                 using var viewer = new HttpClient(new HttpClientHandler { UseProxy = false });
                 var data = await viewer.GetByteArrayAsync(uri);
                 Check(data.Length > 200 && data[0] == 0x87 && data[7] == 1 &&
-                    data.SequenceEqual(await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
+                    Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
                 Console.WriteLine("PASS: single round replay download, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
