@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Net;
-using System.Text;
 using EpinelPS.Utils;
 
 namespace EpinelPS.LobbyServer.Arena;
@@ -16,6 +15,32 @@ internal sealed class ChampionReplayTrial
     private readonly Uri origin;
     private readonly int[] downloads = new int[5];
     private readonly CupReplayPage selected;
+    public const string DefaultOrder = "Round,Level,Seed,Duration,IsRedWin,Units,Events";
+    private sealed record Layout(string Order, Guid Revision)
+    {
+        public int Hits;
+    }
+    private readonly Layout[] layouts = Enumerable.Range(0, 5).Select(_ => new Layout(DefaultOrder, Guid.NewGuid())).ToArray();
+
+    public static (string Order, Guid Revision, int Hits)? Inspect(string id, int round)
+    {
+        if (Current is not { } t || t.match != id || round is < 1 or > 5) return null;
+        var layout = Volatile.Read(ref t.layouts[round - 1]);
+        return (layout.Order, layout.Revision, Volatile.Read(ref layout.Hits));
+    }
+
+    public static bool Switch(string id, int round, Guid revision, string order)
+    {
+        if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > 120) return false;
+        var fields = order.Split(',', StringSplitOptions.TrimEntries);
+        var allowed = DefaultOrder.Split(',');
+        if (fields.Any(f => !allowed.Contains(f)) || fields.Distinct().Count() != fields.Length) return false;
+        ref var slot = ref t.layouts[round - 1];
+        var before = Volatile.Read(ref slot);
+        var next = new Layout(string.Join(",", fields), Guid.NewGuid());
+        return before.Revision == revision && ReferenceEquals(Interlocked.CompareExchange(ref slot, next, before), before)
+            && Current == t;
+    }
 
     private ChampionReplayTrial(CupReplayPage page, Uri origin)
     {
@@ -66,29 +91,28 @@ internal sealed class ChampionReplayTrial
             Logging.WriteLine($"[ChampionReplay] unavailable or different outcome round={round}");
             return null;
         }
-        return Encode(page.Battle);
+        var layout = Volatile.Read(ref t.layouts[index]);
+        var bytes = Encode(page.Battle, layout.Order);
+        int hit = Interlocked.Increment(ref layout.Hits);
+        Logging.WriteLine($"[ChampionReplay] encoded round={round} revision={layout.Revision} hit={hit} order={layout.Order} bytes={bytes.Length}");
+        return bytes;
     }
 
-    // Candidate MessagePack map. Field names/layout still require client verification.
+    // Candidate MessagePack array. Field names/layout still require client verification.
     // Fixed integer tuples keep event order and omit all account/profile metadata.
-    private static byte[] Encode(CupReplay f)
+    private static byte[] Encode(CupReplay f, string order)
     {
         // The client calls UnZipData before deserialization. Compress the file itself,
         // independently of HTTP content negotiation, and finish the stream before reading.
         using var output = new MemoryStream();
         using (var compressor = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
-            WritePayload(compressor, f);
+            WritePayload(compressor, f, order);
         return output.ToArray();
     }
 
-    private static void WritePayload(Stream stream, CupReplay f)
+    private static void WritePayload(Stream stream, CupReplay f, string order)
     {
         void Tag(byte b) => stream.WriteByte(b);
-        void Key(string key)
-        {
-            Tag(checked((byte)(0xa0 + key.Length)));
-            stream.Write(Encoding.ASCII.GetBytes(key));
-        }
         void Word(uint n)
         {
             Span<byte> bytes = stackalloc byte[4];
@@ -100,24 +124,36 @@ internal sealed class ChampionReplayTrial
             if (n is >= 0 and <= 127) Tag((byte)n);
             else { Tag(0xd2); Word(unchecked((uint)n)); }
         }
-        Tag(0x87);
-        Key("Round"); Number(f.Round);
-        Key("Level"); Number(f.Level);
-        Key("Seed"); Tag(0xce); Word(f.Seed);
-        Key("Duration"); Number(f.Duration);
-        Key("IsRedWin"); Tag(f.RedWon ? (byte)0xc3 : (byte)0xc2);
-        Key("Units"); Tag(0xdd); Word((uint)f.Units.Length);
-        foreach (var u in f.Units)
+        var fields = order.Split(',');
+        Tag((byte)(0x90 + fields.Length));
+        foreach (string field in fields)
         {
-            Tag(0x9a);
-            Number(u.Tid); Number(u.Costume); Number(u.Power); Number(u.Burst); Number(u.Hp);
-            Number(u.Attack); Number(u.Defense); Number(u.Skill1); Number(u.Skill2); Number(u.Ultimate);
-        }
-        Key("Events"); Tag(0xdd); Word((uint)f.Events.Count);
-        foreach (var e in f.Events)
-        {
-            Tag(0x95);
-            Number(e.Ms); Number((int)e.Kind); Number(e.Source); Number(e.Target); Number(e.Amount);
+            switch (field)
+            {
+                case "Round": Number(f.Round); break;
+                case "Level": Number(f.Level); break;
+                case "Seed": Tag(0xce); Word(f.Seed); break;
+                case "Duration": Number(f.Duration); break;
+                case "IsRedWin": Tag(f.RedWon ? (byte)0xc3 : (byte)0xc2); break;
+                case "Units":
+                    Tag(0xdd); Word((uint)f.Units.Length);
+                    foreach (var u in f.Units)
+                    {
+                        Tag(0x9a);
+                        Number(u.Tid); Number(u.Costume); Number(u.Power); Number(u.Burst); Number(u.Hp);
+                        Number(u.Attack); Number(u.Defense); Number(u.Skill1); Number(u.Skill2); Number(u.Ultimate);
+                    }
+                    break;
+                case "Events":
+                    Tag(0xdd); Word((uint)f.Events.Count);
+                    foreach (var e in f.Events)
+                    {
+                        Tag(0x95);
+                        Number(e.Ms); Number((int)e.Kind); Number(e.Source); Number(e.Target); Number(e.Amount);
+                    }
+                    break;
+                default: throw new InvalidDataException("Unknown replay field");
+            }
         }
     }
 }

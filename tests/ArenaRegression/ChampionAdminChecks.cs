@@ -187,11 +187,26 @@ internal static class ChampionAdminChecks
                     using var decoded = new MemoryStream();
                     inflater.CopyTo(decoded);
                     var raw = decoded.ToArray();
-                    Check(raw.Length > 200 && raw[0] == 0x87 && raw[7] == row.Round, "wrong decompressed round");
+                    Check(raw.Length > 200 && raw[0] == 0x97 && raw[1] == row.Round, "wrong decompressed round");
                 }
                 var data = await viewer.GetByteArrayAsync(uri);
                 Check(data.Length > 0 &&
                     Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
+                var html = await http.GetStringAsync(route);
+                string revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
+                async Task<int> Change(string order, string proof) => (int)(await http.PostAsync(route + "/Layout",
+                    new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = proof,
+                        ["revision"] = revision, ["order"] = order }))).StatusCode;
+                Check(await Change("Round", "") == 400, "layout without csrf");
+                http.DefaultRequestHeaders.Authorization = null;
+                Check(await Change("Round", csrf) == 401, "layout without login");
+                http.DefaultRequestHeaders.Authorization = auth;
+                Check(await Change("Round,Round", csrf) == 409 && await Change("Unknown", csrf) == 409, "unsafe layout");
+                Check(await Change("IsRedWin, Round", csrf) == 302 && await Change("Round", csrf) == 409, "layout stale write");
+                using var switched = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),
+                    System.IO.Compression.CompressionMode.Decompress);
+                Check(switched.ReadByte() == 0x92 && switched.ReadByte() == (round.Winner == m.Red ? 0xc3 : 0xc2) &&
+                    switched.ReadByte() == 1 && switched.ReadByte() == -1, "same URL did not reflect new order");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
                 Console.WriteLine("PASS: per-round replay downloads, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&

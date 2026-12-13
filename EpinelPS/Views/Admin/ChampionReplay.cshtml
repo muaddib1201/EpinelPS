@@ -97,6 +97,19 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
             <p role="status">本局测试已开启 · 收到 @count 次下载请求，刷新查看最新次数。</p>
         }
     </form>
+    @if (ViewData["Revision"] is Guid revision)
+    {
+        <form id="layout" method="post" action="/admin/ChampionArena/Replay/@Model.MatchId/@fight.Round/Layout">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="revision" value="@revision" />
+            <h2>第 @fight.Round 局 · 回放数组顺序</h2>
+            <p>版本 @revision.ToString("N").Substring(0,8) · 此版本已生成 @ViewData["Hits"] 次</p>
+            <label>可用字段按默认顺序为 Round,Level,Seed,Duration,IsRedWin,Units,Events。可删减或重排，不能重复。
+            <input style="display:block;width:100%;padding:8px;margin:10px 0" name="order" required maxlength="120" value="@ViewData["Order"]" /></label>
+            <button type="submit">应用到下次下载</button>
+            <small>只改本局，地址保持不变。刷新查看次数。重新开启整场测试会重置所有排列。</small>
+        </form>
+    }
 }
 </main>
 <script id="record" type="application/json">@Html.Raw(data)</script>

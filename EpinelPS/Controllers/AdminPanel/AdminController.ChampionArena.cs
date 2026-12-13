@@ -19,6 +19,12 @@ public partial class AdminController
         try
         {
             var replay = ArenaService.ReadCupReplay(matchId, round);
+            if (ChampionReplayTrial.Inspect(matchId.ToUpperInvariant(), round) is { } layout)
+            {
+                ViewData["Order"] = layout.Order;
+                ViewData["Revision"] = layout.Revision;
+                ViewData["Hits"] = layout.Hits;
+            }
             ViewData["Downloads"] = ChampionReplayTrial.Downloads(matchId.ToUpperInvariant(), round);
             return replay == null ? NotFound() : View(replay);
         }
@@ -44,6 +50,15 @@ public partial class AdminController
         {
             return Conflict();
         }
+    }
+
+    [HttpPost("ChampionArena/Replay/{matchId}/{round:int}/Layout"), ValidateAntiForgeryToken]
+    public IActionResult ChangeReplayLayout(string matchId, int round, [FromForm] Guid revision, [FromForm] string? order)
+    {
+        if (!CheckAuth(HttpContext) || !ChampionReplayTrial.Local(HttpContext.Connection)) return Unauthorized();
+        if (order == null || !ChampionReplayTrial.Switch(matchId.ToUpperInvariant(), round, revision, order))
+            return Conflict("Invalid fields or expired revision. Refresh the replay page.");
+        return Redirect($"/admin/ChampionArena/Replay/{matchId}/{round}#layout");
     }
 
     [HttpPost("ChampionArena/Advance"), ValidateAntiForgeryToken]
