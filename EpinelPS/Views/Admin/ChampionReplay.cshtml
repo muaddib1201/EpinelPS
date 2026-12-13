@@ -90,8 +90,8 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
 {
     <form action="/admin/ChampionArena/Replay/@Model.MatchId/@fight.Round/Trial" method="post">
         @Html.AntiForgeryToken()
-        <button type="submit">测试本局游戏内回放</button>
-        <small>仅限本机，持续两小时。格式待验证，游戏可能提示载入失败。开启后请重新打开战报。</small>
+        <button type="submit">测试本场各局游戏内回放</button>
+        <small>仅限本机，持续两小时。重算胜方不同的旧局不提供文件。格式待验证，游戏可能提示载入失败。开启后请重新打开战报。</small>
         @if (ViewData["Downloads"] is int count)
         {
             <p role="status">本局测试已开启 · 收到 @count 次下载请求，刷新查看最新次数。</p>

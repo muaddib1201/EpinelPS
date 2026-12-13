@@ -9,22 +9,18 @@ namespace EpinelPS.LobbyServer.Arena;
 internal sealed class ChampionReplayTrial
 {
     private static volatile ChampionReplayTrial? active;
-    private readonly Guid token = Guid.NewGuid();
+    private readonly Guid[] tokens = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
     private readonly DateTime until = DateTime.UtcNow.AddHours(2);
     private readonly string match;
-    private readonly int round;
-    private readonly bool redWon;
-    private readonly string url;
-    private readonly byte[] payload;
-    private int downloads;
+    private readonly Uri origin;
+    private readonly int[] downloads = new int[5];
+    private readonly CupReplayPage selected;
 
     private ChampionReplayTrial(CupReplayPage page, Uri origin)
     {
         match = page.MatchId;
-        round = page.Battle.Round;
-        redWon = page.OriginalRedWon;
-        url = new Uri(origin, $"/champion-recordings/{token:N}").AbsoluteUri;
-        payload = Encode(page.Battle);
+        selected = page;
+        this.origin = origin;
     }
 
     public static bool Local(ConnectionInfo c) => c.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote)
@@ -42,26 +38,34 @@ internal sealed class ChampionReplayTrial
     private static ChampionReplayTrial? Current => active is { } t && t.until > DateTime.UtcNow ? t : null;
 
     public static int? Downloads(string id, int number) =>
-        Current is { } t && t.match == id && t.round == number ? Volatile.Read(ref t.downloads) : null;
+        Current is { } t && t.match == id && number is >= 1 and <= 5 ? Volatile.Read(ref t.downloads[number - 1]) : null;
 
     public static NetChampionArenaReplay Attach(ChampionMatch m, NetChampionArenaReplay row)
     {
-        if (Current is { } t && t.round == row.Round && t.match == Convert.ToHexString(m.Id)
-            && t.redWon == (row.WinnerUsn == m.Red))
+        if (Current is { } t && row.Round is >= 1 and <= 5 && t.match == Convert.ToHexString(m.Id))
         {
-            row.DownloadUrl = t.url;
+            row.DownloadUrl = new Uri(t.origin, $"/champion-recordings/{t.tokens[row.Round - 1]:N}").AbsoluteUri;
             row.ClientVersion = GameConfig.Root.TargetVersion;
-            Logging.WriteLine($"[ChampionReplay] offered match={t.match} round={t.round}");
+            Logging.WriteLine($"[ChampionReplay] offered match={t.match} round={row.Round} origin={t.origin} version={row.ClientVersion}");
         }
         return row;
     }
 
     public static byte[]? Fetch(Guid key)
     {
-        if (Current is not { } t || t.token != key) return null;
-        Interlocked.Increment(ref t.downloads);
-        Logging.WriteLine($"[ChampionReplay] GET match={t.match} round={t.round} bytes={t.payload.Length}");
-        return t.payload;
+        if (Current is not { } t) return null;
+        int index = Array.IndexOf(t.tokens, key);
+        if (index < 0) return null;
+        int round = index + 1;
+        Interlocked.Increment(ref t.downloads[index]);
+        Logging.WriteLine($"[ChampionReplay] GET match={t.match} round={round}");
+        var page = round == t.selected.Battle.Round ? t.selected : ArenaService.ReadCupReplay(t.match, round);
+        if (page == null || page.Battle.RedWon != page.OriginalRedWon)
+        {
+            Logging.WriteLine($"[ChampionReplay] unavailable or different outcome round={round}");
+            return null;
+        }
+        return Encode(page.Battle);
     }
 
     // Candidate MessagePack map. Field names/layout still require client verification.

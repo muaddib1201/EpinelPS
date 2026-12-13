@@ -175,13 +175,20 @@ internal static class ChampionAdminChecks
                 Check(await Trial(csrf) == 302, "cannot enable trial");
                 var rows = (await report(m.Id)).Replays;
                 var uri = new Uri(rows.Single(r => r.DownloadUrl.Length > 0 && r.Round == 1).DownloadUrl);
-                Check(rows.Skip(1).All(r => r.DownloadUrl == "") && uri.IsLoopback && uri.Port == address.Port, "trial leaked");
+                Check(rows.Select(r => r.DownloadUrl).Distinct().Count() == m.Rounds.Count &&
+                    rows.All(r => new Uri(r.DownloadUrl).IsLoopback && new Uri(r.DownloadUrl).Port == address.Port), "missing or duplicate trial URL");
+                Check((await report(Cup().Matches[1].Id)).Replays.All(r => r.DownloadUrl == ""), "trial leaked");
                 using var viewer = new HttpClient(new HttpClientHandler { UseProxy = false });
+                foreach (var row in rows)
+                {
+                    var file = await viewer.GetByteArrayAsync(row.DownloadUrl);
+                    Check(file[7] == row.Round, "wrong round delivered");
+                }
                 var data = await viewer.GetByteArrayAsync(uri);
                 Check(data.Length > 200 && data[0] == 0x87 && data[7] == 1 &&
                     Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
-                Console.WriteLine("PASS: single round replay download, access, retry and replacement");
+                Console.WriteLine("PASS: per-round replay downloads, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
                     recording.Contains("id=\"seek\"") && !recording.Contains("Csn"), "recording not rendered or private identifier exposed");
                 try
