@@ -24,7 +24,7 @@ internal static class MuseumLiveProbe
             byte[] key = Convert.FromBase64String((string)live["LauncherTokenKey"]!);
             using var handler = new HttpClientHandler { UseProxy = false,
                 ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
-            using var client = new HttpClient(handler) { BaseAddress = new Uri("https://127.0.0.1/v1/"), Timeout = TimeSpan.FromSeconds(20) };
+            using var client = new HttpClient(handler) { BaseAddress = new Uri($"https://{EpinelPS.Utils.GameConfig.DefaultListenAddress}/v1/"), Timeout = TimeSpan.FromSeconds(20) };
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new PasetoBuilder()
                 .Use(ProtocolVersion.V4, Purpose.Local).WithKey(key, Encryption.SymmetricKey).AddClaim("userId", id)
                 .Expiration(DateTime.UtcNow.AddMinutes(5)).Encode());

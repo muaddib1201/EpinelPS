@@ -51,6 +51,13 @@ internal static class SoloRaidMuseumRanking
                     };
                     slot.Damage = SoloRaidHelper.SeasonTotal(entry.Damage, normalHp);
                 }
+                else
+                {
+                    // StageReadyPage reads both profiles before filtering vacant ranks.
+                    // Send empty messages only: no identity, score or stage HP offset.
+                    slot.PastUserData = new() { UserTitleDisplayData = new() };
+                    slot.CurrentUserData = new() { UserTitleDisplayData = new() };
+                }
                 board.RankerRankingList.Add(slot);
             }
             return board;
