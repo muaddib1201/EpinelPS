@@ -19,6 +19,7 @@ internal static class OverloadHttpChecks
     internal static async Task Run(CoreInfo core)
     {
         const ulong id = 990001;
+        core.LauncherTokenKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         string connection = $"Data Source={Path.Combine(AppContext.BaseDirectory,"ol-test.db")}";
         GameContext.InitializeOptions(connection, "sqlite");
         using (var db = GameContext.CreateNew())
