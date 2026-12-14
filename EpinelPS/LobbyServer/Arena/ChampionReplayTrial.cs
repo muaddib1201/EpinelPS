@@ -15,35 +15,41 @@ internal sealed class ChampionReplayTrial
     private readonly Uri origin;
     private readonly int[] downloads = new int[5];
     private readonly CupReplayPage selected;
+    internal const int MaxFields = 128;
+    internal const int MaxOrderLength = 4096;
     public const string DefaultOrder = "ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events";
     // A diagnostic candidate only. The client confirmed the container, not its field order.
     private const string Inner = "RedTeam,BlueTeam,Level,Seed,Round,Units,Duration,ClientVersion,StaticVersion";
-    private const string Constants = "EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,False,Nil";
+    private const string Constants = "EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,FloatZero,DoubleZero,False,Nil";
     private static bool Valid(string[] fields, string names)
     {
         var repeatable = Constants.Split(',');
         var allowed = names.Split(',');
         var seen = new HashSet<string>();
-        return fields.Length is > 0 and <= 15 && fields.All(f =>
+        return fields.Length is > 0 and <= MaxFields && fields.All(f =>
             repeatable.Contains(f) || (allowed.Contains(f) && seen.Add(f)));
     }
 
-    private sealed record Layout(string Order, Guid Revision)
+    private Layout? lastServed;
+    private ReplayLogPosition? logPosition;
+    private sealed record Layout(string Order, Guid Revision, TransporterFieldCheck? Scan = null)
     {
         public int Hits;
     }
     private readonly Layout[] layouts = Enumerable.Range(0, 5).Select(_ => new Layout(DefaultOrder, Guid.NewGuid())).ToArray();
 
-    public static (string Order, Guid Revision, int Hits)? Inspect(string id, int round)
+    public static (string Order, Guid Revision, int Hits, TransporterFieldCheck? Scan)? Inspect(string id, int round)
     {
         if (Current is not { } t || t.match != id || round is < 1 or > 5) return null;
         var layout = Volatile.Read(ref t.layouts[round - 1]);
-        return (layout.Order, layout.Revision, Volatile.Read(ref layout.Hits));
+        return (layout.Order, layout.Revision, Volatile.Read(ref layout.Hits), layout.Scan);
     }
 
-    public static bool Switch(string id, int round, Guid revision, string order)
+    public static bool Switch(string id, int round, Guid revision, string order, bool scan = false)
     {
-        if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > 384) return false;
+        var start = scan ? TransporterFieldCheck.First : null;
+        if (start != null) order = start.Order;
+        if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > MaxOrderLength) return false;
         var fields = order.Split(',', StringSplitOptions.TrimEntries);
         if (fields.Length >= 5 && fields[4].StartsWith("Transporter(", StringComparison.Ordinal) && fields[4].EndsWith(')'))
         {
@@ -55,11 +61,33 @@ internal sealed class ChampionReplayTrial
             if (!Valid(outer, DefaultOrder + ",StaticVersion,Transporter")) return false;
         }
         else if (!Valid(fields, DefaultOrder + ",StaticVersion")) return false;
-        ref var slot = ref t.layouts[round - 1];
-        var before = Volatile.Read(ref slot);
-        var next = new Layout(string.Join(",", fields), Guid.NewGuid());
-        return before.Revision == revision && ReferenceEquals(Interlocked.CompareExchange(ref slot, next, before), before)
-            && Current == t;
+        lock (t.layouts)
+        {
+            if (Current != t || t.layouts[round - 1].Revision != revision) return false;
+            Volatile.Write(ref t.layouts[round - 1], new Layout(string.Join(",", fields), Guid.NewGuid(), start));
+            return true;
+        }
+    }
+
+    // Only the next download of this same layout can consume the previous result.
+    // Manual edits and intervening downloads of a different round break the chain.
+    private Layout ForDownload(int index)
+    {
+        lock (layouts)
+        {
+            var layout = layouts[index];
+            if (layout.Scan != null && lastServed == layout && logPosition != null &&
+                layout.Scan.Advance(logPosition.ReadNew()) is { } next)
+            {
+                layout = new(next.Order, Guid.NewGuid(), next);
+                Volatile.Write(ref layouts[index], layout);
+            }
+            lastServed = layout;
+            logPosition = layout.Scan == null ? null : ReplayLogPosition.Mark();
+            if (layout.Scan is { } step)
+                Logging.WriteLine($"[ChampionReplay] field={step.Index} compare={step.Compare} logReady={logPosition != null} round={index + 1} revision={layout.Revision} history={step.History}");
+            return layout;
+        }
     }
 
     private ChampionReplayTrial(CupReplayPage page, Uri origin)
@@ -111,7 +139,7 @@ internal sealed class ChampionReplayTrial
             Logging.WriteLine($"[ChampionReplay] unavailable or different outcome round={round}");
             return null;
         }
-        var layout = Volatile.Read(ref t.layouts[index]);
+        var layout = t.ForDownload(index);
         var bytes = Encode(page.Battle, layout.Order);
         int hit = Interlocked.Increment(ref layout.Hits);
         Logging.WriteLine($"[ChampionReplay] encoded round={round} revision={layout.Revision} hit={hit} order={layout.Order} bytes={bytes.Length}");
@@ -154,7 +182,15 @@ internal sealed class ChampionReplayTrial
         }
         void WriteArray(string[] fields)
         {
-            Tag((byte)(0x90 + fields.Length));
+            // fixarray has a four-bit length. Longer orders use array16 with a big-endian count.
+            if (fields.Length <= 15) Tag((byte)(0x90 | fields.Length));
+            else
+            {
+                Tag(0xdc);
+                Span<byte> count = stackalloc byte[2];
+                BinaryPrimitives.WriteUInt16BigEndian(count, checked((ushort)fields.Length));
+                stream.Write(count);
+            }
             foreach (var field in fields) WriteField(field);
         }
         void WriteField(string field)
@@ -169,6 +205,8 @@ internal sealed class ChampionReplayTrial
                 case "EmptyMap": Tag(0x80); break;
                 case "EmptyBinary": Tag(0xc4); Tag(0); break;
                 case "Zero": Number(0); break;
+                case "FloatZero": Tag(0xca); Word(0); break;
+                case "DoubleZero": Tag(0xcb); Word(0); Word(0); break;
                 case "False": Tag(0xc2); break;
                 case "Nil": Tag(0xc0); break;
                 case "Round": Number(f.Round); break;

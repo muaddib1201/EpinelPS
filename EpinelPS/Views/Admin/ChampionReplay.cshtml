@@ -1,3 +1,4 @@
+@using EpinelPS.LobbyServer.Arena
 @model CupReplayPage
 @{
     Layout = null;
@@ -124,12 +125,24 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
             <input type="hidden" name="revision" value="@revision" />
             <h2>第 @fight.Round 局 · 回放数组顺序</h2>
             <p>版本 @revision.ToString("N").Substring(0,8) · 此版本已生成 @ViewData["Hits"] 次</p>
-            <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion。最多 15 项，可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、False、Nil。
-            <input style="display:block;width:100%;padding:8px;margin:10px 0" name="order" required maxlength="384" value="@ViewData["Order"]" /></label>
-            <p>第五项可用 Transporter(RedTeam+BlueTeam+Level+Seed+Round)。括号内用加号分隔，最多 15 项。两队按站位排列，每队五人。字段含义和顺序待验证。</p>
+            <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion。外层最多 @(ChampionReplayTrial.MaxFields) 项。可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、FloatZero、DoubleZero、False、Nil。
+            <textarea style="display:block;width:100%;padding:8px;margin:10px 0" rows="5" name="order" required maxlength="@ChampionReplayTrial.MaxOrderLength">@ViewData["Order"]</textarea></label>
+            <p>第五项可用 Transporter(RedTeam+BlueTeam+Level+Seed+Round)。括号内用加号分隔，最多 @(ChampionReplayTrial.MaxFields) 项。两队按站位排列，每队五人。字段含义和顺序待验证。</p>
             <button type="button" onclick="this.form.elements.order.value='ClientVersion,StaticVersion,Round,EmptyString,Transporter(RedTeam+BlueTeam+Level+Seed+Round),EmptyArray,EmptyString,Units,Duration'">填入双方阵容候选</button>
             <button type="submit">应用到下次下载</button>
-            <small>只改本局，地址保持不变。刷新查看次数。重新开启整场测试会重置所有排列。</small>
+            <small>手动应用会停止逐项检查，仅修改本局。重新开启整场测试会重置所有排列。</small>
+            <h2>逐项检查 SpotDataTransporter</h2>
+            @if (ViewData["Scan"] is TransporterFieldCheck scan)
+            {
+                <p role="status">当前检查第 @scan.Index 项 · @(scan.Compare ? "布尔值对照" : "空字符串")</p>
+                @if (scan.History.Length > 0)
+                {
+                    <p style="overflow-wrap:anywhere">已观察到的读取方法 @scan.History</p>
+                }
+            }
+            <p>保留第 2 局验证过的前 15 项候选排列。每次下载时只检查上次下载后本机 Player.log 新增的解析记录。遇到明确类型错误后，下一次下载会补上占位值并检查下一项。未找到对应记录时保持原样。</p>
+            <button type="submit" name="scan" value="true">从第 16 项开始检查</button>
+            <small>只在本机游戏中点播放后推进。刷新此页查看进度。通过类型检查不代表回放可以播放。</small>
         </form>
     }
 }

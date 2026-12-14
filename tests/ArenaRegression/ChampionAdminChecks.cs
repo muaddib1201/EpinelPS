@@ -6,11 +6,45 @@ using EpinelPS;
 using EpinelPS.Database;
 using EpinelPS.Data;
 using EpinelPS.Models;
+using EpinelPS.LobbyServer.Arena;
 using Paseto;
 using Paseto.Builder;
 
 internal static class ChampionAdminChecks
 {
+    static void CheckFieldSteps(string directory)
+    {
+        const string integer = "MessagePackSerializationException: Unexpected msgpack code 160 (fixstr) encountered.\n" +
+            "  at MessagePack.MessagePackReader.ReadInt32 ()\n" +
+            "  at MessagePack.Formatters.NK.Spot.SpotDataTransporterFormatter.Deserialize (MessagePack.MessagePackReader& reader)\n" +
+            "  at NK.UI.View.Arena.Champion.BattleLog.ChampionArenaLogData.GoToReplay ()";
+        const string scene = "EnterSpotFromChampionArenaReplayUnit\nNK.Spot.ReplayManagement:CheckReplayData(NKSpotDataTransporter)";
+        var initial = TransporterFieldCheck.First;
+        var second = initial.Advance(integer);
+        Check(second is { Index: 17 } && second.Order.Contains("+Zero+EmptyString)") && second.History.Contains("16=ReadInt32"), "field 16 integer");
+        var third = second!.Advance(integer.Replace("ReadInt32", "ReadSingle"));
+        Check(third is { Index: 18 } && third.Order.Contains("+Zero+FloatZero+EmptyString)"), "field 17 float");
+        var alternate = initial.Advance(scene);
+        Check(alternate is { Index: 16, Compare: true } && alternate.Advance(scene) == null &&
+            alternate.Advance(integer) == null && alternate.Advance(integer.Replace("160", "194").Replace("ReadInt32", "GetStringLengthInBytes")) is { Index: 17 },
+            "comparison without evidence");
+        Check(initial.Advance(integer + integer) == null && initial.Advance(integer.Replace("Transporter", "Unrelated")) == null &&
+            initial.Advance(integer.Replace("GoToReplay", "Other")) == null && initial.Advance(integer.Replace("160", "210")) == null &&
+            (initial with { Index = 128 }).Advance(integer) == null, "ambiguous, unrelated or excessive steps");
+        string path = Path.Combine(directory, $"test-field-{Guid.NewGuid():N}.log");
+        try
+        {
+            File.WriteAllText(path, "old" + integer);
+            var marker = ReplayLogPosition.Mark(path)!;
+            Check(marker.ReadNew(path).Length == 0, "stale trace");
+            File.AppendAllText(path, integer);
+            Check(marker.ReadNew(path) == integer, "log offset");
+            File.WriteAllText(path, "new");
+            Check(marker.ReadNew(path).Length == 0, "truncated log");
+        }
+        finally { File.Delete(path); }
+    }
+
     static void CheckRounds(ChampionSeason cup)
     {
         int rounds = 0, size = 0, bursts = 0, total = 0;
@@ -197,14 +231,15 @@ internal static class ChampionAdminChecks
                     Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
                 var html = await http.GetStringAsync(route);
                 string revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
-                async Task<int> Change(string order, string proof) => (int)(await http.PostAsync(route + "/Layout",
+                async Task<int> Change(string order, string proof, bool scan = false) => (int)(await http.PostAsync(route + "/Layout",
                     new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = proof,
-                        ["revision"] = revision, ["order"] = order }))).StatusCode;
+                        ["revision"] = revision, ["order"] = order, ["scan"] = scan.ToString() }))).StatusCode;
                 Check(await Change("Round", "") == 400, "layout without csrf");
                 http.DefaultRequestHeaders.Authorization = null;
                 Check(await Change("Round", csrf) == 401, "layout without login");
                 http.DefaultRequestHeaders.Authorization = auth;
-                Check(await Change(string.Join(",", Enumerable.Repeat("Nil", 16)), csrf) == 409, "oversized array");
+                Check(await Change(string.Join(",", Enumerable.Repeat("Nil", 129)), csrf) == 409, "oversized outer array");
+                Check(await Change("Zero,Zero,Zero,Zero,Transporter(" + string.Join("+", Enumerable.Repeat("Nil", 129)) + ")", csrf) == 409, "oversized inner array");
                 Check(await Change("Round,Round", csrf) == 409 && await Change("Unknown", csrf) == 409, "unsafe layout");
                 const string prefix = "ClientVersion,StaticVersion,Round,EmptyString,";
                 Check(await Change(prefix + "Transporter(RedTeam+RedTeam)", csrf) == 409 &&
@@ -243,6 +278,40 @@ internal static class ChampionAdminChecks
                         "team slot or unit stats");
                 }
                 Check(Value() == 1 && nested.ReadByte() == 0x90 && nested.ReadByte() == -1, "nested boundary");
+                async Task<byte[]> DownloadLayout(string order, bool scan = false)
+                {
+                    html = await http.GetStringAsync(route);
+                    revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
+                    Check(await Change(order, csrf, scan) == 302, "switch layout");
+                    using var unpack = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),
+                        System.IO.Compression.CompressionMode.Decompress);
+                    using var output = new MemoryStream();
+                    unpack.CopyTo(output);
+                    return output.ToArray();
+                }
+
+                foreach (int count in new[] { 15, 16, 17, 32, 128 })
+                {
+                    // Check both boundaries on the same live URL. 128 empty strings also
+                    // exceed the original 384-character limit by a wide margin.
+                    string inner = string.Join("+", Enumerable.Repeat("EmptyString", count - 1).Append("Round"));
+                    string outer = string.Join(",", Enumerable.Repeat("Zero", 4).Append($"Transporter({inner})")
+                        .Concat(Enumerable.Repeat("EmptyArray", count - 6)).Append("False"));
+                    byte[] raw = await DownloadLayout(outer);
+                    byte[] header = count == 15 ? [(byte)0x9f] : [0xdc, 0, (byte)count];
+                    var expected = header.Concat(new byte[4]).Concat(header)
+                        .Concat(Enumerable.Repeat((byte)0xa0, count - 1)).Append((byte)1)
+                        .Concat(Enumerable.Repeat((byte)0x90, count - 6)).Append((byte)0xc2);
+                    Check(raw.SequenceEqual(expected), $"wrong MessagePack array header or field alignment at {count}");
+                }
+                byte[] floats = await DownloadLayout("FloatZero,DoubleZero");
+                Check(floats.Length == 15 && floats[0] == 0x92 && floats[1] == 0xca && floats[6] == 0xcb, "float tags");
+                byte[] candidate = await DownloadLayout("Zero", true);
+                Check(candidate[0] == 0x99 && candidate.AsSpan().IndexOf(new byte[] {0xdc,0,16,0x90,0x90,0x90,0x90,0x80}) > 0,
+                    "missing first diagnostic field");
+                Check((await http.GetStringAsync(route)).Contains("name=\"scan\""), "missing field check control");
+                CheckFieldSteps(Path.GetDirectoryName(save)!);
+                Console.WriteLine("PASS: replay 15/16/17/32/128 fields, exact payloads, log correlation and controlled progression");
                 Check(await Trial(csrf) == 302 && (await viewer.GetAsync(uri)).StatusCode == HttpStatusCode.NotFound, "old URL active");
                 Console.WriteLine("PASS: per-round replay downloads, access, retry and replacement");
                 Check(recording.Contains("\"Preview\":false") && recording.Contains("\"Events\":[{") &&
