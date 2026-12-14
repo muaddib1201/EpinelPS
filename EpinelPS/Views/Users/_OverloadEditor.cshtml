@@ -154,7 +154,9 @@
         get('save').disabled = saving || !selected.length;
         get('equip').disabled = saving || selected.length > 0 || controls.some(x => x.slot.pending);
         get('summary').textContent = selected.length ? '已选 ' + selected.length + ' 件 · 修改后自动勾选' : '勾选部位可单独换装';
-        for (const el of [picker,search,get('refresh')]) el.disabled = saving || selected.length > 0;
+        for (const el of [picker,search]) el.disabled = saving || selected.length > 0;
+        get('refresh').disabled = saving;
+        get('refresh').textContent = selected.length ? '???????' : '????';
     }
     function render(view) {
         current = view;

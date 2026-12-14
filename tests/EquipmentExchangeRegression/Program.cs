@@ -614,6 +614,14 @@ await Run("combat requires a matching game report after inventory refresh and ex
     Check(Read().Reading == null,"skill change left an old power reading");
 });
 
+await Run("admin gear page renders and enforces authentication, CSRF and revision checks", async () =>
+{
+    Reset(3110701,0);
+    Current().Characters[0].Tid = data.CharacterTable.Values.First(x => x.Class == CharacterClassType.Attacker).Id;
+    Current().Characters[1].Tid = data.CharacterTable.Values.First(x => x.Class == CharacterClassType.Supporter).Id;
+    await OverloadHttpChecks.Run((CoreInfo)dbProperty.GetValue(null)!);
+});
+
 if (failures.Count > 0) throw new Exception($"FAIL: {string.Join("; ", failures)}");
 Console.WriteLine($"PASS: {passed} equipment scenarios");
 
