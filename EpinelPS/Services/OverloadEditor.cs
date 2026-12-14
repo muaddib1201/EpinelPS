@@ -27,13 +27,13 @@ public static class OverloadEditor
     public static GearEffect[] Effects()
     {
         var data = GameData.Instance;
-        return (from group in data.EquipmentOptionTable.Values
-                where group.EquipmentOptionGroupId == 100000 && Names.ContainsKey(group.StateEffectGroupId)
-                from effect in group.StateEffectList
+        return (from pool in data.EquipmentOptionTable.Values
+                where pool.EquipmentOptionGroupId == 100000 && Names.ContainsKey(pool.StateEffectGroupId)
+                from effect in pool.StateEffectList
                 let state = data.StateEffects[effect.StateEffectId]
                 let function = data.FunctionRecords[state.Functions.Single(f => f.Function != 0).Function]
-                orderby group.StateEffectGroupId, effect.StateEffectLevel
-                select new GearEffect(effect.StateEffectId, group.StateEffectGroupId, Names[group.StateEffectGroupId],
+                orderby pool.StateEffectGroupId, effect.StateEffectLevel
+                select new GearEffect(effect.StateEffectId, pool.StateEffectGroupId, Names[pool.StateEffectGroupId],
                     effect.StateEffectLevel, Math.Abs(function.FunctionValue) / 100m)).ToArray();
     }
 
