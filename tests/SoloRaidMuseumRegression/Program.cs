@@ -1,4 +1,5 @@
 using System.Reflection;
+using static MuseumRankChecks;
 using EpinelPS;
 using EpinelPS.Data;
 using EpinelPS.Database;
@@ -99,6 +100,30 @@ await Test("Reaper ranks the fifth team settlement and both ranking rows decode 
         (await Squad(other, 301, (long)self)).SquadList.Sum(s => s.Damage) == reaperDamage, "unfinished replay replaced the best");
 });
 
+await Test("stage preview can read group 3 with one finisher on 301 and empty boards on 302 and 303", async () =>
+{
+    var group = await Send<ResGetSoloRaidMuseumGroupData>(other, "/soloraidmuseum/get/groupdata",
+        new ReqGetSoloRaidMuseumGroupData { GroupId = 3 });
+    foreach (int id in new[] { 301, 302, 303 })
+    {
+        var board = group.PastRankingList.Single(b => b.StageId == id);
+        Check(board.TotalUserCount == (id == 301 ? 1 : 0), $"stage {id} counted an empty slot");
+        Check(board.RankerRankingList.Select(r => r.Ranking).SequenceEqual(new long[] { 50, 30, 15, 5, 1 }),
+            $"stage {id} lost a mission tier");
+        foreach (var row in board.RankerRankingList)
+        {
+            Check(row.PastUserData?.UserTitleDisplayData != null && row.CurrentUserData?.UserTitleDisplayData != null,
+                $"stage {id} rank {row.Ranking} is missing profile data after protobuf decoding");
+            if (id == 301 && row.Ranking == 1)
+                Check(row.PastUserData!.Usn == (long)self && row.CurrentUserData!.Usn == (long)self &&
+                    row.Damage == reaperDamage + reaperHp, "the settled winner changed");
+            else
+                Check(Vacant(row), $"stage {id} rank {row.Ranking} has an invented profile or damage");
+        }
+        Check((await Squad(other, id, 0)).SquadList.Count == 0, $"stage {id} exposed a team for an empty slot");
+    }
+});
+
 await Test("vacant rank slots do not award missions or count the ranking HP offset as progress", async () =>
 {
     var stage = stages.First(s => s.GroupId == 2);
@@ -193,9 +218,6 @@ await Test("a fresh process reloads the settled run while a new attempt is incom
 });
 Console.WriteLine($"SoloRaidMuseum: {passed} PASS, {failed} FAIL");
 return failed == 0 ? 0 : 1;
-
-static bool Vacant(NetSoloRaidMuseumRankerRankingData row) =>
-    row.Damage == 0 && row.PastUserData == null && row.CurrentUserData == null;
 
 Task<ResSetSoloRaidMuseumChallengeDamage> Submit(int team, long damage) =>
     Send<ResSetSoloRaidMuseumChallengeDamage>(self, "/soloraidmuseum/challenge/set/damage",
