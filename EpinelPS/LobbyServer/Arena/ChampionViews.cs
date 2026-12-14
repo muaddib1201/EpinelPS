@@ -164,8 +164,8 @@ internal sealed partial class ArenaService
         return result;
     }
 
-    private static IEnumerable<NetChampionArenaReplay> Results(ChampionMatch m) => m.Rounds.Select(r =>
-        ChampionReplayTrial.Attach(m, new NetChampionArenaReplay { Round = r.Round, RedUsn = m.Red, BlueUsn = m.Blue, WinnerUsn = r.Winner,
+    private IEnumerable<NetChampionArenaReplay> Results(ChampionMatch m) => m.Rounds.Select(r =>
+        ChampionReplayTrial.Attach(user, m, new NetChampionArenaReplay { Round = r.Round, RedUsn = m.Red, BlueUsn = m.Blue, WinnerUsn = r.Winner,
             LoserUsn = r.Winner == m.Red ? m.Blue : m.Red }));
     internal ResGetChampionArenaReplay RoundResults(ByteString matchId) => new() { Replays = { Results(FindMatch(matchId)) } };
     internal ResGetChampionArenaGroupReplay LeagueResults() => new()

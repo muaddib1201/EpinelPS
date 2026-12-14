@@ -25,6 +25,9 @@ public partial class AdminController
                 ViewData["Revision"] = layout.Revision;
                 ViewData["Hits"] = layout.Hits;
                 ViewData["Scan"] = layout.Scan;
+                ViewData["Probe"] = layout.Probe;
+                ViewData["Versions"] = layout.Versions;
+                ViewData["Rejected"] = layout.Rejected;
             }
             ViewData["Downloads"] = ChampionReplayTrial.Downloads(matchId.ToUpperInvariant(), round);
             return replay == null ? NotFound() : View(replay);
@@ -54,10 +57,10 @@ public partial class AdminController
     }
 
     [HttpPost("ChampionArena/Replay/{matchId}/{round:int}/Layout"), ValidateAntiForgeryToken]
-    public IActionResult ChangeReplayLayout(string matchId, int round, [FromForm] Guid revision, [FromForm] string? order, [FromForm] bool scan = false)
+    public IActionResult ChangeReplayLayout(string matchId, int round, [FromForm] Guid revision, [FromForm] string? order, [FromForm] bool scan = false, [FromForm] bool probe = false)
     {
         if (!CheckAuth(HttpContext) || !ChampionReplayTrial.Local(HttpContext.Connection)) return Unauthorized();
-        if (order == null || !ChampionReplayTrial.Switch(matchId.ToUpperInvariant(), round, revision, order, scan))
+        if (order == null || !ChampionReplayTrial.Switch(matchId.ToUpperInvariant(), round, revision, order, scan, probe))
             return Conflict("Invalid fields or expired revision. Refresh the replay page.");
         return Redirect($"/admin/ChampionArena/Replay/{matchId}/{round}#layout");
     }

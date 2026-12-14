@@ -4,29 +4,36 @@ namespace EpinelPS.LobbyServer.Arena;
 
 // Local, opt-in, one step per distinct client result. No background log watcher.
 // These values reproduce the last readable prefix, not the original battle state.
-internal sealed record TransporterFieldCheck(string Prefix, int Index, bool Compare, string History)
+internal sealed record TransporterFieldCheck(string Prefix, int Index, bool Compare, string History,
+    int UnknownRun = 0, bool Finished = false)
 {
-    public static readonly TransporterFieldCheck First = new(
-        "EmptyArray+EmptyArray+EmptyArray+EmptyArray+EmptyMap+ClientVersion+Round+Zero+Zero+Zero+Zero+Zero+False+Zero+False",
-        16, false, "");
+    public const int UnknownLimit = 3;
+    internal const string BasePrefix =
+        "EmptyArray+EmptyArray+EmptyArray+EmptyArray+EmptyMap+ClientVersion+Round+Zero+Zero+Zero+Zero+Zero+False+Zero+False";
+    public static readonly TransporterFieldCheck First = new(BasePrefix, 16, false, "");
 
     public string Order => $"StaticVersion,ClientVersion,Round,EmptyString,Transporter({Prefix}+{(Compare ? "False" : "EmptyString")}),EmptyArray,EmptyString,Units,Duration";
 
     // Never infer a field type from success alone. Unknown trailing fields may be skipped.
     internal TransporterFieldCheck? Advance(string text)
     {
+        if (Finished) return null;
         const string error = "MessagePackSerializationException: Unexpected msgpack code ";
         const string formatter = "MessagePack.Formatters.NK.Spot.SpotDataTransporterFormatter.Deserialize";
         const string scene = "NK.Spot.ReplayManagement:CheckReplayData(NKSpotDataTransporter)";
         int start = text.IndexOf(error, StringComparison.Ordinal);
         if (start < 0)
         {
-            if (!Compare && text.Contains("EnterSpotFromChampionArenaReplayUnit") && text.Contains(scene)
-                && !text.Contains("MessagePackSerializationException"))
-                return this with { Compare = true };
-            return null;
+            // Both wire types reached the same later failure. A skipped tail is
+            // possible; keep the previously accepted string without claiming its type.
+            if (!ReplayVersionCheck.VersionRejected(text)) return null;
+            if (!Compare) return this with { Compare = true };
+            string history = History + $" {Index}=?";
+            if (UnknownRun + 1 >= UnknownLimit || Index >= ChampionReplayTrial.MaxFields)
+                return this with { History = history, UnknownRun = UnknownRun + 1, Finished = true };
+            return new(Prefix + "+EmptyString", Index + 1, false, history, UnknownRun + 1);
         }
-        if (text.Contains(scene) || start != text.LastIndexOf(error, StringComparison.Ordinal) ||
+        if (text.Contains(scene) || text.Contains("InvalidOperationException:") || start != text.LastIndexOf(error, StringComparison.Ordinal) ||
             !text.AsSpan(start + error.Length).StartsWith(Compare ? "194 " : "160 ", StringComparison.Ordinal))
             return null;
         int end = text.IndexOf(formatter, start, StringComparison.Ordinal);
@@ -45,8 +52,11 @@ internal sealed record TransporterFieldCheck(string Prefix, int Index, bool Comp
         foreach (var (reader, token) in types)
         {
             if (!stack.Contains("MessagePackReader." + reader + " (")) continue;
-            if (token == (Compare ? "False" : "EmptyString") || Index >= ChampionReplayTrial.MaxFields) return null;
-            return new(Prefix + "+" + token, Index + 1, false, History + $" {Index}={reader}");
+            if (token == (Compare ? "False" : "EmptyString")) return null;
+            string history = History + $" {Index}={reader}";
+            if (Index >= ChampionReplayTrial.MaxFields)
+                return this with { History = history, Finished = true };
+            return new(Prefix + "+" + token, Index + 1, false, history);
         }
         return null;
     }

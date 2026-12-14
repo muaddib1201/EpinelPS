@@ -1,6 +1,7 @@
 ﻿using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.Interfaces;
+using EpinelPS.LobbyServer.Arena;
 using EpinelPS.Utils;
 using Microsoft.EntityFrameworkCore;
 using Google.Protobuf;
@@ -74,6 +75,8 @@ public class AuthController(IUserService UserService, GameContext db) : Controll
         }
         else
         {
+            if (ChampionReplayTrial.Local(HttpContext.Connection))
+                ReplayVersions.Observe(user, req);
             response.AuthSuccess = new NetAuthSuccess() { AuthToken = req.Token, CentauriZoneId = "84", FirstAuth = false, PurchaseRestriction = new NetUserPurchaseRestriction() { PurchaseRestriction = PurchaseRestriction.Child, UpdatedAt = 638546758794611090 } };
         }
 

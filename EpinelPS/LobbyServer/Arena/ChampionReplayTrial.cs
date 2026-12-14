@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Net;
 using EpinelPS.Utils;
+using EpinelPS.Database;
 
 namespace EpinelPS.LobbyServer.Arena;
 
@@ -20,7 +21,7 @@ internal sealed class ChampionReplayTrial
     public const string DefaultOrder = "ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events";
     // A diagnostic candidate only. The client confirmed the container, not its field order.
     private const string Inner = "RedTeam,BlueTeam,Level,Seed,Round,Units,Duration,ClientVersion,StaticVersion";
-    private const string Constants = "EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,FloatZero,DoubleZero,False,Nil";
+    private const string Constants = "PackVersion,StaticRevision,ConfigClient,ConfigStatic,ClientVersion,StaticVersion,EmptyString,EmptyArray,EmptyMap,EmptyBinary,Zero,FloatZero,DoubleZero,False,Nil";
     private static bool Valid(string[] fields, string names)
     {
         var repeatable = Constants.Split(',');
@@ -30,23 +31,33 @@ internal sealed class ChampionReplayTrial
             repeatable.Contains(f) || (allowed.Contains(f) && seen.Add(f)));
     }
 
+    private ReplayVersions? versions;
     private Layout? lastServed;
     private ReplayLogPosition? logPosition;
-    private sealed record Layout(string Order, Guid Revision, TransporterFieldCheck? Scan = null)
+    private sealed record Layout(string Order, Guid Revision, TransporterFieldCheck? Scan = null, ReplayVersionCheck? Probe = null)
     {
         public int Hits;
     }
     private readonly Layout[] layouts = Enumerable.Range(0, 5).Select(_ => new Layout(DefaultOrder, Guid.NewGuid())).ToArray();
 
-    public static (string Order, Guid Revision, int Hits, TransporterFieldCheck? Scan)? Inspect(string id, int round)
+    public static (string Order, Guid Revision, int Hits, TransporterFieldCheck? Scan, ReplayVersionCheck? Probe, ReplayVersions? Versions, bool Rejected)? Inspect(string id, int round)
     {
         if (Current is not { } t || t.match != id || round is < 1 or > 5) return null;
-        var layout = Volatile.Read(ref t.layouts[round - 1]);
-        return (layout.Order, layout.Revision, Volatile.Read(ref layout.Hits), layout.Scan);
+        lock (t.layouts)
+        {
+            var layout = t.layouts[round - 1];
+            bool rejected = layout == t.lastServed && t.logPosition != null &&
+                ReplayVersionCheck.VersionRejected(t.logPosition.ReadNew());
+            return (layout.Order, layout.Revision, Volatile.Read(ref layout.Hits), layout.Scan, layout.Probe,
+                Volatile.Read(ref t.versions), rejected);
+        }
     }
 
-    public static bool Switch(string id, int round, Guid revision, string order, bool scan = false)
+    public static bool Switch(string id, int round, Guid revision, string order, bool scan = false, bool probe = false)
     {
+        if (scan && probe) return false;
+        var versionCheck = probe ? new ReplayVersionCheck() : null;
+        if (versionCheck != null) order = versionCheck.Order;
         var start = scan ? TransporterFieldCheck.First : null;
         if (start != null) order = start.Order;
         if (Current is not { } t || t.match != id || round is < 1 or > 5 || order.Length > MaxOrderLength) return false;
@@ -64,7 +75,7 @@ internal sealed class ChampionReplayTrial
         lock (t.layouts)
         {
             if (Current != t || t.layouts[round - 1].Revision != revision) return false;
-            Volatile.Write(ref t.layouts[round - 1], new Layout(string.Join(",", fields), Guid.NewGuid(), start));
+            Volatile.Write(ref t.layouts[round - 1], new Layout(string.Join(",", fields), Guid.NewGuid(), start, versionCheck));
             return true;
         }
     }
@@ -76,16 +87,24 @@ internal sealed class ChampionReplayTrial
         lock (layouts)
         {
             var layout = layouts[index];
-            if (layout.Scan != null && lastServed == layout && logPosition != null &&
-                layout.Scan.Advance(logPosition.ReadNew()) is { } next)
+            if (lastServed == layout && logPosition != null)
             {
-                layout = new(next.Order, Guid.NewGuid(), next);
-                Volatile.Write(ref layouts[index], layout);
+                var latest = logPosition.ReadNew();
+                if (layout.Scan?.Advance(latest) is { } next)
+                    layout = new(next.Order, Guid.NewGuid(), next);
+                else if (layout.Probe is { } probe && versions != null && probe.Advance(latest, versions) is { } candidate)
+                {
+                    Logging.WriteLine($"[ChampionReplay] version rejected round={index + 1} revision={layout.Revision} candidate={probe.Label}");
+                    layout = new(candidate.Order, Guid.NewGuid(), Probe: candidate);
+                }
+                if (lastServed != layout) Volatile.Write(ref layouts[index], layout);
             }
             lastServed = layout;
-            logPosition = layout.Scan == null ? null : ReplayLogPosition.Mark();
+            logPosition = layout.Scan is { Finished: false } || layout.Probe is { Finished: false } ? ReplayLogPosition.Mark() : null;
+            if (layout.Probe is { } test)
+                Logging.WriteLine($"[ChampionReplay] version case={test.Label} finished={test.Finished} logReady={logPosition != null} round={index + 1} revision={layout.Revision}");
             if (layout.Scan is { } step)
-                Logging.WriteLine($"[ChampionReplay] field={step.Index} compare={step.Compare} logReady={logPosition != null} round={index + 1} revision={layout.Revision} history={step.History}");
+                Logging.WriteLine($"[ChampionReplay] field={step.Index} compare={step.Compare} finished={step.Finished} logReady={logPosition != null} round={index + 1} revision={layout.Revision} history={step.History}");
             return layout;
         }
     }
@@ -114,12 +133,15 @@ internal sealed class ChampionReplayTrial
     public static int? Downloads(string id, int number) =>
         Current is { } t && t.match == id && number is >= 1 and <= 5 ? Volatile.Read(ref t.downloads[number - 1]) : null;
 
-    public static NetChampionArenaReplay Attach(ChampionMatch m, NetChampionArenaReplay row)
+    public static NetChampionArenaReplay Attach(User player, ChampionMatch m, NetChampionArenaReplay row)
     {
         if (Current is { } t && row.Round is >= 1 and <= 5 && t.match == Convert.ToHexString(m.Id))
         {
             row.DownloadUrl = new Uri(t.origin, $"/champion-recordings/{t.tokens[row.Round - 1]:N}").AbsoluteUri;
-            row.ClientVersion = GameConfig.Root.TargetVersion;
+            // Pin once so the report and every retry encode the same versions.
+            var reported = ReplayVersions.For(player);
+            var pinned = Interlocked.CompareExchange(ref t.versions, reported, null) ?? reported;
+            row.ClientVersion = pinned.Client;
             Logging.WriteLine($"[ChampionReplay] offered match={t.match} round={row.Round} origin={t.origin} version={row.ClientVersion}");
         }
         return row;
@@ -140,7 +162,7 @@ internal sealed class ChampionReplayTrial
             return null;
         }
         var layout = t.ForDownload(index);
-        var bytes = Encode(page.Battle, layout.Order);
+        var bytes = Encode(page.Battle, layout.Order, t.versions ?? ReplayVersions.From(null, null));
         int hit = Interlocked.Increment(ref layout.Hits);
         Logging.WriteLine($"[ChampionReplay] encoded round={round} revision={layout.Revision} hit={hit} order={layout.Order} bytes={bytes.Length}");
         return bytes;
@@ -148,17 +170,17 @@ internal sealed class ChampionReplayTrial
 
     // Candidate MessagePack array. Field names/layout still require client verification.
     // Fixed integer tuples keep event order and omit all account/profile metadata.
-    private static byte[] Encode(CupReplay f, string order)
+    private static byte[] Encode(CupReplay f, string order, ReplayVersions versions)
     {
         // The client calls UnZipData before deserialization. Compress the file itself,
         // independently of HTTP content negotiation, and finish the stream before reading.
         using var output = new MemoryStream();
         using (var compressor = new DeflateStream(output, CompressionLevel.Fastest, leaveOpen: true))
-            WritePayload(compressor, f, order);
+            WritePayload(compressor, f, order, versions);
         return output.ToArray();
     }
 
-    private static void WritePayload(Stream stream, CupReplay f, string order)
+    private static void WritePayload(Stream stream, CupReplay f, string order, ReplayVersions versions)
     {
         void Tag(byte b) => stream.WriteByte(b);
         void Word(uint n)
@@ -198,8 +220,8 @@ internal sealed class ChampionReplayTrial
             switch (field)
             {
                 // The formatter reads a string first. Its meaning remains unverified.
-                case "ClientVersion": Text(GameConfig.Root.TargetVersion); break;
-                case "StaticVersion": Text(GameConfig.Root.StaticDataMpk.Version); break;
+                case "ClientVersion" or "StaticVersion" or "PackVersion" or "StaticRevision" or "ConfigClient" or "ConfigStatic":
+                    Text(versions.Resolve(field)); break;
                 case "EmptyString": Text(""); break;
                 case "EmptyArray": Tag(0x90); break;
                 case "EmptyMap": Tag(0x80); break;

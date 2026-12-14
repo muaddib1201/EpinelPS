@@ -123,9 +123,31 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
         <form id="layout" method="post" action="/admin/ChampionArena/Replay/@Model.MatchId/@fight.Round/Layout">
             @Html.AntiForgeryToken()
             <input type="hidden" name="revision" value="@revision" />
+            <h2>回放版本对照</h2>
+            @if (ViewData["Versions"] is ReplayVersions ids)
+            {
+                <p>登录上报 · 客户端 @(ids.ReportedClient ?? "缺失") · 静态数据 @(ids.ReportedStatic ?? "缺失") · 数据包 @(ids.ReportedPack ?? "缺失")</p>
+                <p>服务端配置 · 客户端 @ids.ConfigClient · 静态数据 @ids.ConfigStatic</p>
+                <p>本次使用 · ClientVersion @ids.Client · StaticVersion @ids.Static · PackVersion @ids.Pack</p>
+            }
+            else
+            {
+                <p>在游戏内重新打开战报后刷新本页，可查看本场使用的版本。</p>
+            }
+            <p>客户端和静态数据优先使用登录上报值，缺失时使用配置。数据包缺失时用静态版本路径末段做对照。</p>
+            @if (ViewData["Probe"] is ReplayVersionCheck probe)
+            {
+                <p role="status">@(probe.Finished ? "版本对照结束" : "当前版本对照") · @(probe.Step + 1) / @probe.Count · @probe.Label</p>
+            }
+            @if (ViewData["Rejected"] is true)
+            {
+                <p role="status">客户端报告回放版本错误，已取消加载。</p>
+            }
+            <button type="submit" name="probe" value="true">开始版本对照</button>
+            <small>固定前 15 个内部字段，每次只替换外层第 4 或第 7 项。仅在上一次明确出现版本错误后切换，重复值会跳过。版本对照和逐项检查不能同时运行。</small>
             <h2>第 @fight.Round 局 · 回放数组顺序</h2>
             <p>版本 @revision.ToString("N").Substring(0,8) · 此版本已生成 @ViewData["Hits"] 次</p>
-            <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion。外层最多 @(ChampionReplayTrial.MaxFields) 项。可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、FloatZero、DoubleZero、False、Nil。
+            <label>默认候选顺序为 ClientVersion,Round,Level,Seed,Duration,IsRedWin,Units,Events。另可选 StaticVersion、PackVersion、StaticRevision（静态版本末段）、ConfigClient、ConfigStatic。外层最多 @(ChampionReplayTrial.MaxFields) 项。可重复使用 EmptyString、EmptyArray、EmptyMap、EmptyBinary、Zero、FloatZero、DoubleZero、False、Nil。
             <textarea style="display:block;width:100%;padding:8px;margin:10px 0" rows="5" name="order" required maxlength="@ChampionReplayTrial.MaxOrderLength">@ViewData["Order"]</textarea></label>
             <p>第五项可用 Transporter(RedTeam+BlueTeam+Level+Seed+Round)。括号内用加号分隔，最多 @(ChampionReplayTrial.MaxFields) 项。两队按站位排列，每队五人。字段含义和顺序待验证。</p>
             <button type="button" onclick="this.form.elements.order.value='ClientVersion,StaticVersion,Round,EmptyString,Transporter(RedTeam+BlueTeam+Level+Seed+Round),EmptyArray,EmptyString,Units,Duration'">填入双方阵容候选</button>
@@ -134,13 +156,17 @@ header{gap:5px}button,select{padding:6px 9px}h2{font-size:15px}
             <h2>逐项检查 SpotDataTransporter</h2>
             @if (ViewData["Scan"] is TransporterFieldCheck scan)
             {
-                <p role="status">当前检查第 @scan.Index 项 · @(scan.Compare ? "布尔值对照" : "空字符串")</p>
+                <p role="status">@(scan.Finished ? "已停止" : "当前检查")第 @scan.Index 项 · @(scan.Compare ? "布尔值对照" : "空字符串")</p>
+                @if (scan.Finished)
+                {
+                    <p>@(scan.Index >= ChampionReplayTrial.MaxFields ? "已到达字段上限。" : "连续多项无法确定类型，客户端可能忽略了尾部字段。")</p>
+                }
                 @if (scan.History.Length > 0)
                 {
-                    <p style="overflow-wrap:anywhere">已观察到的读取方法 @scan.History</p>
+                    <p style="overflow-wrap:anywhere">检查记录（? 表示类型未知） @scan.History</p>
                 }
             }
-            <p>保留第 2 局验证过的前 15 项候选排列。每次下载时只检查上次下载后本机 Player.log 新增的解析记录。遇到明确类型错误后，下一次下载会补上占位值并检查下一项。未找到对应记录时保持原样。</p>
+            <p>保留第 2 局验证过的前 15 项候选排列。每次下载时只检查上次下载后本机 Player.log 新增的解析记录。遇到明确类型错误后，下一次下载会补上占位值并检查下一项。空字符串与布尔值都到达版本错误时，记为未知并继续。连续 @TransporterFieldCheck.UnknownLimit 项未知时暂停。没有明确记录时保持原样。</p>
             <button type="submit" name="scan" value="true">从第 16 项开始检查</button>
             <small>只在本机游戏中点播放后推进。刷新此页查看进度。通过类型检查不代表回放可以播放。</small>
         </form>

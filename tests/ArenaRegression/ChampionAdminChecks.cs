@@ -19,18 +19,54 @@ internal static class ChampionAdminChecks
             "  at MessagePack.Formatters.NK.Spot.SpotDataTransporterFormatter.Deserialize (MessagePack.MessagePackReader& reader)\n" +
             "  at NK.UI.View.Arena.Champion.BattleLog.ChampionArenaLogData.GoToReplay ()";
         const string scene = "EnterSpotFromChampionArenaReplayUnit\nNK.Spot.ReplayManagement:CheckReplayData(NKSpotDataTransporter)";
+        // The client emits these three lines in this order for each rejected recording.
+        const string rejected = "[ERR] 리플레이 버전 오류\n" + scene + "\n[ERR] SceneUnit Canceled at : EnterSpotFromChampionArenaReplayUnit";
+        var versions = ReplayVersions.From(
+            new NetDeviceInfo { ClientVersion = "123.4.5", StaticDataVersion = "data/dev/9123" },
+            new NetTLogDeviceInfo { ClientVersion = "1.0", DataPackVersion = "data/812" });
+        Check(versions.Client == "123.4.5" && versions.Static == "data/dev/9123" && versions.Pack == "data/812"
+            && versions.Revision == "9123", "reported versions");
+        var fallback = ReplayVersions.From(new NetDeviceInfo { ClientVersion = "abc\n9", StaticDataVersion = "<5>" },
+            new NetTLogDeviceInfo { ClientVersion = "4.5", DataPackVersion = new string('9', 97) });
+        Check(fallback.Client == "4.5" && fallback.ReportedStatic == null && fallback.Static == fallback.ConfigStatic &&
+            fallback.Pack == fallback.Revision && ReplayVersions.From(null, null).Client == fallback.ConfigClient, "version fallback");
+        var version = new ReplayVersionCheck();
+        Check(version.Order.Contains("Round,PackVersion,Transporter(") &&
+            version.Advance(rejected, versions)!.Order.Contains("),EmptyArray,PackVersion,Units") &&
+            version.Advance(scene, versions) == null && version.Advance(integer + rejected, versions) == null &&
+            version.Advance(rejected + rejected, versions) == null && version.Advance("", versions) == null &&
+            version.Advance(rejected.Replace("Canceled", "Other"), versions) == null, "unverified version transition");
+        for (int i = 0; i < version.Count; ++i) version = version.Advance(rejected, versions)!;
+        Check(version.Finished && version.Advance(rejected, versions) == null, "version scan completion");
+        var same = versions with { ReportedPack = versions.Static };
+        var end = new ReplayVersionCheck(3).Advance(rejected, same)!;
+        Check(end.Finished && end.Step == 3, "duplicate effective versions");
         var initial = TransporterFieldCheck.First;
         var second = initial.Advance(integer);
         Check(second is { Index: 17 } && second.Order.Contains("+Zero+EmptyString)") && second.History.Contains("16=ReadInt32"), "field 16 integer");
         var third = second!.Advance(integer.Replace("ReadInt32", "ReadSingle"));
         Check(third is { Index: 18 } && third.Order.Contains("+Zero+FloatZero+EmptyString)"), "field 17 float");
-        var alternate = initial.Advance(scene);
+        var alternate = initial.Advance(rejected);
         Check(alternate is { Index: 16, Compare: true } && alternate.Advance(scene) == null &&
             alternate.Advance(integer) == null && alternate.Advance(integer.Replace("160", "194").Replace("ReadInt32", "GetStringLengthInBytes")) is { Index: 17 },
             "comparison without evidence");
+        var step = initial;
+        foreach (var expected in new[] { (16, false), (16, true), (17, false), (17, true), (18, false), (18, true) })
+        {
+            Check((step.Index, step.Compare) == expected && !step.Finished, "repeated version failure stuck");
+            step = step.Advance(rejected)!;
+        }
+        Check(step.Finished && step.Advance(rejected) == null && step.History == " 16=? 17=? 18=?" &&
+            step.UnknownRun == 3 && !step.History.Contains("Read"), "unknown tail limit");
+        var afterUnknown = alternate!.Advance(rejected)!;
+        Check(afterUnknown.Order.Contains("+EmptyString+EmptyString)") && afterUnknown.Advance(integer) is
+            { Index: 18, UnknownRun: 0, History: " 16=? 17=ReadInt32" }, "resume after one unknown");
+        Check(initial.Advance(scene) == null && alternate.Advance(rejected + rejected) == null &&
+            alternate.Advance(rejected + integer) == null && alternate.Advance("InvalidOperationException: " + rejected) == null,
+            "ambiguous version traces");
         Check(initial.Advance(integer + integer) == null && initial.Advance(integer.Replace("Transporter", "Unrelated")) == null &&
             initial.Advance(integer.Replace("GoToReplay", "Other")) == null && initial.Advance(integer.Replace("160", "210")) == null &&
-            (initial with { Index = 128 }).Advance(integer) == null, "ambiguous, unrelated or excessive steps");
+            (initial with { Index = 128 }).Advance(integer) is { Index: 128, Finished: true }, "ambiguous, unrelated or excessive steps");
         string path = Path.Combine(directory, $"test-field-{Guid.NewGuid():N}.log");
         try
         {
@@ -231,10 +267,10 @@ internal static class ChampionAdminChecks
                     Enumerable.SequenceEqual(data, await viewer.GetByteArrayAsync(uri)), "invalid trial or retry");
                 var html = await http.GetStringAsync(route);
                 string revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
-                async Task<int> Change(string order, string proof, bool scan = false) => (int)(await http.PostAsync(route + "/Layout",
+                async Task<int> Change(string order, string proof, bool scan = false, bool probe = false) => (int)(await http.PostAsync(route + "/Layout",
                     new FormUrlEncodedContent(new Dictionary<string,string> { ["__RequestVerificationToken"] = proof,
-                        ["revision"] = revision, ["order"] = order, ["scan"] = scan.ToString() }))).StatusCode;
-                Check(await Change("Round", "") == 400, "layout without csrf");
+                        ["revision"] = revision, ["order"] = order, ["scan"] = scan.ToString(), ["probe"] = probe.ToString() }))).StatusCode;
+                Check(await Change("Round", csrf, true, true) == 409 && await Change("Round", "", probe:true) == 400 && await Change("Round", "") == 400, "layout without csrf");
                 http.DefaultRequestHeaders.Authorization = null;
                 Check(await Change("Round", csrf) == 401, "layout without login");
                 http.DefaultRequestHeaders.Authorization = auth;
@@ -278,11 +314,11 @@ internal static class ChampionAdminChecks
                         "team slot or unit stats");
                 }
                 Check(Value() == 1 && nested.ReadByte() == 0x90 && nested.ReadByte() == -1, "nested boundary");
-                async Task<byte[]> DownloadLayout(string order, bool scan = false)
+                async Task<byte[]> DownloadLayout(string order, bool scan = false, bool probe = false)
                 {
                     html = await http.GetStringAsync(route);
                     revision = Regex.Match(html, "name=\"revision\" value=\"([^\"]+)\"").Groups[1].Value;
-                    Check(await Change(order, csrf, scan) == 302, "switch layout");
+                    Check(await Change(order, csrf, scan, probe) == 302, "switch layout");
                     using var unpack = new System.IO.Compression.DeflateStream(new MemoryStream(await viewer.GetByteArrayAsync(uri)),
                         System.IO.Compression.CompressionMode.Decompress);
                     using var output = new MemoryStream();
@@ -306,6 +342,14 @@ internal static class ChampionAdminChecks
                 }
                 byte[] floats = await DownloadLayout("FloatZero,DoubleZero");
                 Check(floats.Length == 15 && floats[0] == 0x92 && floats[1] == 0xca && floats[6] == 0xcb, "float tags");
+                var versionCase = await DownloadLayout("Zero", probe: true);
+                var versionPage = await http.GetStringAsync(route);
+                Check(versionPage.Contains("name=\"probe\"") && versionPage.Contains("Round,PackVersion,Transporter(")
+                    && versionCase[0] == 0x99 && versionCase.AsSpan().IndexOf(new byte[] { 0x9f, 0x90, 0x90, 0x90, 0x90, 0x80 }) > 0,
+                    "version diagnostics or changed inner prefix");
+                var manualVersion = await DownloadLayout("StaticVersion,ClientVersion,Round,PackVersion,Transporter(" +
+                    TransporterFieldCheck.BasePrefix + "),EmptyArray,EmptyString,Units,Duration");
+                Check(versionCase.SequenceEqual(manualVersion), "inconsistent version layout");
                 byte[] candidate = await DownloadLayout("Zero", true);
                 Check(candidate[0] == 0x99 && candidate.AsSpan().IndexOf(new byte[] {0xdc,0,16,0x90,0x90,0x90,0x90,0x80}) > 0,
                     "missing first diagnostic field");
