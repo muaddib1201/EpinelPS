@@ -72,11 +72,11 @@ public abstract class LobbyMessage
         {
             (NetAntiCheatBattleData? battle, string mode) = msg switch
             {
-                ReqClearStage r => (r.AntiCheatBattleData, "??"),
-                ReqSetShootingRangeScoreV2 r => (r.AntiCheatBattleData, "???"),
-                ReqSetSoloRaidDamage r => (r.AntiCheatBattleData, "????"),
-                ReqSetSoloRaidPracticeDamage r => (r.AntiCheatBattleData, "??????"),
-                ReqSetSoloRaidTrialDamage r => (r.AntiCheatBattleData, "??????"),
+                ReqClearStage r => (r.AntiCheatBattleData, "战役"),
+                ReqSetShootingRangeScoreV2 r => (r.AntiCheatBattleData, "射击场"),
+                ReqSetSoloRaidDamage r => (r.AntiCheatBattleData, "个人突袭"),
+                ReqSetSoloRaidPracticeDamage r => (r.AntiCheatBattleData, "个人突袭练习"),
+                ReqSetSoloRaidTrialDamage r => (r.AntiCheatBattleData, "个人突袭挑战"),
                 _ => (null, "")
             };
             if (battle != null && JsonDb.GetUser(UserId) is { } owner)

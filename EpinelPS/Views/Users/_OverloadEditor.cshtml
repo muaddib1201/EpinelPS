@@ -33,7 +33,12 @@
 <style>
     #ol-editor .ol-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.7rem }
     #ol-editor #ol-search,#ol-editor #ol-roster { flex:1 1 15rem; min-width:0 }
-    #ol-editor .ol-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1rem }
+    #ol-editor { container-type:inline-size }
+    #ol-editor .ol-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem }
+    @@container (max-width: 80rem) { #ol-editor .ol-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+    @@container (max-width: 43rem) { #ol-editor .ol-grid { grid-template-columns:1fr } }
+    @@container (max-width: 22rem) { #ol-editor .ol-piece .ol-row { grid-template-columns:1fr } }
+    #ol-editor #ol-refresh { color:inherit; border:1px solid #8294a588 }
     #ol-editor .ol-piece { padding:1rem; border:1px solid #8193a566; border-radius:.75rem; min-width:0 }
     #ol-editor .ol-piece.ol-active { border-color:#229a89; box-shadow:inset 3px 0 #229a89 }
     #ol-editor .ol-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.4rem; margin-top:.55rem }
@@ -156,7 +161,7 @@
         get('summary').textContent = selected.length ? '已选 ' + selected.length + ' 件 · 修改后自动勾选' : '勾选部位可单独换装';
         for (const el of [picker,search]) el.disabled = saving || selected.length > 0;
         get('refresh').disabled = saving;
-        get('refresh').textContent = selected.length ? '???????' : '????';
+        get('refresh').textContent = selected.length ? '撤销并重新载入' : '重新载入';
     }
     function render(view) {
         current = view;
