@@ -595,6 +595,9 @@ public class SoloRaidLevelData
 }
 public class SoloRaidLogData
 {
+    // Older saves only have character snapshots, not the selected squad number.
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+    public int TeamNumber { get; set; }
     public long Damage { get; set; }
     public bool Kill { get; set; }
     public List<TeamCharacterData> Team { get; set; } = [];

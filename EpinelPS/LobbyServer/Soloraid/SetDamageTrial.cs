@@ -21,6 +21,7 @@ public class SetDamageTrial : LobbyMessage
         catch (SoloRaidPeriodException) { response.PeriodResult = SoloRaidPeriodResult.Failure; }
         catch (Exception ex)
         {
+            response.PeriodResult = SoloRaidPeriodResult.Failure;
             Logging.WriteLine($"SetDamageTrial Error: {ex.Message}", LogType.Error);
         }
 

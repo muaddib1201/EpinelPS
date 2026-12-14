@@ -199,8 +199,9 @@ public class SoloRaidHelper
     public static void SetDamageTrial(User user, ref ResSetSoloRaidTrialDamage response, ReqSetSoloRaidTrialDamage req)
     {
         RequirePlayable();
-        (_, _, var levelData) =
-            SetDamage(user, req.RaidLevel, req.Damage, req.AntiCheatBattleData.WaveId, req.AntiCheatBattleData.Characters, SoloRaidType.Trial);
+        var battle = req.AntiCheatBattleData;
+        (_, _, var levelData) = SetDamage(user, req.RaidLevel, req.Damage, battle?.WaveId ?? 0,
+            battle?.Characters ?? [], SoloRaidType.Trial, req.Team, req.BattleResult);
 
         response.Info = new NetTrialSoloRaid
         {
@@ -458,14 +459,15 @@ public class SoloRaidHelper
 
     public static (int rewardId, int FirstRewardId, SoloRaidLevelData levelData)
         SetDamage(User user, int raidLevel, long damage, int waveId,
-            RepeatedField<NetAntiCheatCharacter> characters, SoloRaidType type = SoloRaidType.Normal)
+            RepeatedField<NetAntiCheatCharacter> characters, SoloRaidType type = SoloRaidType.Normal,
+            int team = 0, int battleResult = 0)
     {
-        lock (JsonDb.SaveLock) return SetDamageCore(user, raidLevel, damage, waveId, characters, type);
+        lock (JsonDb.SaveLock) return SetDamageCore(user, raidLevel, damage, waveId, characters, type, team, battleResult);
     }
 
     private static (int rewardId, int FirstRewardId, SoloRaidLevelData levelData)
         SetDamageCore(User user, int raidLevel, long damage, int waveId,
-            RepeatedField<NetAntiCheatCharacter> characters, SoloRaidType type)
+            RepeatedField<NetAntiCheatCharacter> characters, SoloRaidType type, int team, int battleResult)
     {
         int raidId = RequirePlayable();
         int rewardId = 0;
@@ -476,6 +478,21 @@ public class SoloRaidHelper
         if (levelData is null) throw new SoloRaidPeriodException();
         var preset = RequirePreset(raidId, raidLevel, type);
         if (waveId != 0 && waveId != preset.Wave) throw new SoloRaidPeriodException();
+        if (type == SoloRaidType.Trial)
+        {
+            // Retry and maintenance report partial damage before a replacement battle.
+            // Acknowledge them with the current progress, without consuming a squad.
+            if (battleResult is 4 or 6) return (0, 0, levelData);
+            if (team is < 1 or > 5 || characters.Count == 0 || damage < 0 ||
+                characters.Any(c => c.CharacterSpec == null || c.Csn <= 0))
+                throw new SoloRaidPeriodException();
+
+            // Check inside the save lock. Character IDs also protect runs saved before
+            // team numbers were persisted, and prevent reusing a squad in another slot.
+            if (levelData.Logs.Any(log => log.TeamNumber == team ||
+                log.Team.Any(used => characters.Any(c => c.Csn == used.Csn))))
+                return (0, 0, levelData);
+        }
         var raidData = GetSoloRaidData(user, raidId, isAdd: false)!;
         var oldLevel = GetSoloRaidLevelData(raidData, raidLevel, type, isOpen: false);
 
@@ -517,6 +534,7 @@ public class SoloRaidHelper
 
         SoloRaidLogData logData = new()
         {
+            TeamNumber = type == SoloRaidType.Trial ? team : 0,
             Damage = damage,
             Kill = levelData.Status == SoloRaidStatus.Kill,
         };
