@@ -68,6 +68,21 @@ public abstract class LobbyMessage
         if (id != null && id is ulong u)
             UserId = u;
 
+        if (UserId != 0)
+        {
+            (NetAntiCheatBattleData? battle, string mode) = msg switch
+            {
+                ReqClearStage r => (r.AntiCheatBattleData, "??"),
+                ReqSetShootingRangeScoreV2 r => (r.AntiCheatBattleData, "???"),
+                ReqSetSoloRaidDamage r => (r.AntiCheatBattleData, "????"),
+                ReqSetSoloRaidPracticeDamage r => (r.AntiCheatBattleData, "??????"),
+                ReqSetSoloRaidTrialDamage r => (r.AntiCheatBattleData, "??????"),
+                _ => (null, "")
+            };
+            if (battle != null && JsonDb.GetUser(UserId) is { } owner)
+                Services.GearCombat.Observe(owner, battle, mode);
+        }
+
         return msg;
     }
 

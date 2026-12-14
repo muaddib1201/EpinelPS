@@ -12,39 +12,44 @@ public class GetInventoryData : LobbyMessage
         User user = GetUser();
 
         ResGetInventoryData response = new();
-        foreach (DbItemData item in user.Items)
+        lock (user)
+        lock (Database.JsonDb.SaveLock)
         {
-
-            ItemSubType itemSubType = GameData.Instance.GetItemSubType(item.ItemType);
-            if (itemSubType == ItemSubType.HarmonyCube)
+            foreach (DbItemData item in user.Items)
             {
-                NetUserHarmonyCubeData harmonyCubeData = new()
+
+                ItemSubType itemSubType = GameData.Instance.GetItemSubType(item.ItemType);
+                if (itemSubType == ItemSubType.HarmonyCube)
                 {
-                    Tid = item.ItemType,
-                    Lv = item.Level,
-                    Isn = item.Isn
-                };
-                harmonyCubeData.CsnList.AddRange(item.CsnList);
-                response.HarmonyCubes.Add(harmonyCubeData);
+                    NetUserHarmonyCubeData harmonyCubeData = new()
+                    {
+                        Tid = item.ItemType,
+                        Lv = item.Level,
+                        Isn = item.Isn
+                    };
+                    harmonyCubeData.CsnList.AddRange(item.CsnList);
+                    response.HarmonyCubes.Add(harmonyCubeData);
+                }
+                response.Items.Add(new NetUserItemData() { Count = item.Count, Tid = item.ItemType, Csn = item.Csn, Lv = item.Level, Exp = item.Exp, Corporation = item.Corp, Isn = item.Isn, Position = item.Position });
+
             }
-            response.Items.Add(new NetUserItemData() { Count = item.Count, Tid = item.ItemType, Csn = item.Csn, Lv = item.Level, Exp = item.Exp, Corporation = item.Corp, Isn = item.Isn, Position = item.Position });
-
-        }
 
 
-        // Add all equipment awakenings
-        foreach (EquipmentAwakeningData awakening in user.EquipmentAwakenings)
-        {
-            response.Awakenings.Add(new NetEquipmentAwakening()
+            // Add all equipment awakenings
+            foreach (EquipmentAwakeningData awakening in user.EquipmentAwakenings.Where(a => !a.IsNewData))
             {
-                Isn = awakening.Isn,
-                Option = awakening.Option
-            });
-        }
-        // TODO:  UserRedeems
-        // Note: HarmonyCubes are now included in the Items list above
+                response.Awakenings.Add(new NetEquipmentAwakening()
+                {
+                    Isn = awakening.Isn,
+                    Option = awakening.Option.Clone()
+                });
+            }
+            // TODO:  UserRedeems
+            // Note: HarmonyCubes are now included in the Items list above
 
-        response.ArenaHarmonyCubes.AddRange(ArenaHarmonyCubeService.Get(user));
+            response.ArenaHarmonyCubes.AddRange(ArenaHarmonyCubeService.Get(user));
+            Services.GearCombat.Inventory(user);
+        }
         await WriteDataAsync(response);
     }
 }

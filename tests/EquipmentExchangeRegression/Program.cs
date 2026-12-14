@@ -2,6 +2,7 @@ using LockRequest = global::AwakeningOptionLockReserveRequest;
 using System.Reflection;
 using EpinelPS;
 using EpinelPS.Data;
+using EpinelPS.Services;
 using EpinelPS.Database;
 using EpinelPS.LobbyServer;
 using EpinelPS.Models;
@@ -521,6 +522,96 @@ await Run("slot settings reject incomplete, oversized and malformed percentage t
     rates.Effects = [[100], [100], [100], [100]];
     Check(!rates.IsValid(), "extra slot accepted");
     return Task.CompletedTask;
+});
+
+await Run("admin OL reads all 135 choices from the static effect and function tables", () =>
+{
+    var effects = OverloadEditor.Effects();
+    Check(effects.Select(x => x.Id).Distinct().Count() == 135 && effects.GroupBy(x => x.Group).Count() == 9 &&
+        effects.GroupBy(x => x.Group).All(g => g.Select(x => x.Tier).SequenceEqual(Enumerable.Range(1, 15))), "incomplete OL effect catalog");
+    Check(effects.Single(x => x.Id == 7000515).Percent == 29.16m && effects.Single(x => x.Id == 7000715).Percent == 85.37m,
+        "static effect values differ");
+    return Task.CompletedTask;
+});
+
+foreach (var role in new[] { CharacterClassType.Attacker, CharacterClassType.Defender, CharacterClassType.Supporter })
+    await Run($"admin OL equips four real {role} items, returns old item, round trips inventory and does not duplicate", async () =>
+    {
+        Reset(3110701, 0);
+        var user = Current();
+        user.Characters[0].Tid = data.CharacterTable.Values.First(c => c.Class == role).Id;
+        var old = user.Items.First();
+        old.Exp = 90; old.Level = 1;
+        var choices = Enumerable.Range(0,4).Select(slot => new GearChoice(slot,5,[7000815,7000515,7000715])).ToArray();
+        var start = OverloadEditor.Read(user,1001);
+        var view = OverloadEditor.Save(user,1001,new(start.Revision,choices));
+        Check(view.Slots.All(x => x.Overload && x.Level == 5 && data.ItemEquipTable[x.Tid].Class == role), "wrong class or level");
+        Check(user.Items.Single(i => i.Isn == 101) is { Csn: 0, Position: 0, Level: 1, Exp: 90, Corp: 2 } &&
+            user.Items.Single(i => i.Isn == 303).Csn == 1002, "previous inventory changed");
+        OverloadEditor.Save(user,1001,new(view.Revision,choices));
+        Check(user.Items.Count == 7 && user.EquipmentAwakenings.Count == 4, "duplicated OL");
+        Persisted();
+        var inventory = await Send("get",new ReqGetInventoryData(),ResGetInventoryData.Parser);
+        var items = inventory.Items.Where(i => i.Csn == 1001).ToArray();
+        Check(items.Length == 4 && items.Select(x=>x.Position).Order().SequenceEqual(new[]{0,1,2,3}) &&
+            items.All(i => i.Lv == 5 && i.Count == 1 && i.Corporation == 0 &&
+                inventory.Awakenings.Single(a => a.Isn == i.Isn).Option is { Option1Id:7000815,Option2Id:7000515,Option3Id:7000715 }),
+            "client inventory missing an option");
+    });
+
+await Run("admin OL rejects stale, pending, locked, malformed and duplicate effects atomically", () =>
+{
+    Reset(3110701,0);
+    var user = Current();
+    user.Characters[0].Tid = data.CharacterTable.Keys.First();
+    string revision = OverloadEditor.Read(user,1001).Revision;
+    GearChoice head = new(0,3,[7000501,0,7000715]);
+    var updated = OverloadEditor.Save(user,1001,new(revision,[head]));
+    void Reject(GearPatch patch)
+    {
+        string before = Snapshot();
+        try { OverloadEditor.Save(user,1001,patch); throw new Exception("bad request applied"); }
+        catch (BadHttpRequestException) { Check(before == Snapshot(), "rejected changes mutated inventory"); }
+    }
+    Reject(new(revision,[head]));
+    Reject(new(updated.Revision,[head,head]));
+    Reject(new(updated.Revision,[head with { Level=6 }]));
+    Reject(new(updated.Revision,[head with { Effects=[7000515,7000503,0] }]));
+    Reject(new(updated.Revision,[head with { Effects=[7,0,0] }]));
+    user.EquipmentAwakenings.Single().Option.Option1Lock = true;
+    var current = OverloadEditor.Read(user,1001);
+    Reject(new(current.Revision,[head with { Slot=1 },head with { Effects=[7000515,0,0] }]));
+    user.EquipmentAwakenings.Add(new EquipmentAwakeningData { Isn=user.EquipmentAwakenings.Single().Isn, IsNewData=true });
+    current = OverloadEditor.Read(user,1001);
+    Check(current.Slots[0].Pending, "pending roll was not identified");
+    Reject(new(current.Revision,[head]));
+    return Task.CompletedTask;
+});
+
+await Run("combat requires a matching game report after inventory refresh and expires on an option-only edit", async () =>
+{
+    Reset(3110701,0);
+    var user = Current();
+    var c = user.Characters.First();
+    c.Tid = data.CharacterTable.Values.First(x => x.Class == CharacterClassType.Attacker).Id;
+    GearView Read() => OverloadEditor.Read(user,1001);
+    GearChoice head = new(0,5,[7000801,0,0]);
+    OverloadEditor.Save(user,1001,new(Read().Revision,[head]));
+    var item = user.Items.Single(x => x.Csn == 1001);
+    NetAntiCheatCharacter character = new() { Tid=c.Tid,Csn=c.Csn,CharacterSpec=new(){Level=400,Combat=195321},
+        Equipment = { new NetAntiCheatItemData {Isn=item.Isn,Tid=item.ItemType,Level=4} } };
+    var observe = typeof(OverloadEditor).Assembly.GetType("EpinelPS.Services.GearCombat")!.GetMethod("Observe")!;
+    void Report() => observe.Invoke(null,[user,new NetAntiCheatBattleData {Characters={character}},"test"]);
+    await Send("get",new ReqGetInventoryData(),ResGetInventoryData.Parser);
+    Report(); Check(Read().Reading == null, "wrong equipment level accepted");
+    character.Equipment[0].Level=5;
+    Report(); Check(Read().Reading is {Combat:195321,Level:400}, "matching game result not recognized");
+    OverloadEditor.Save(user,1001,new(Read().Revision,[head with {Effects=[7000815,0,0]}]));
+    Report(); Check(Read().Reading == null, "outdated game result survived edit");
+    await Send("get",new ReqGetInventoryData(),ResGetInventoryData.Parser);
+    Report(); Check(Read().Reading?.Combat==195321,"fresh sync failed");
+    c.Skill1Lvl++;
+    Check(Read().Reading == null,"skill change left an old power reading");
 });
 
 if (failures.Count > 0) throw new Exception($"FAIL: {string.Join("; ", failures)}");
