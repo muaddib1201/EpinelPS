@@ -424,6 +424,55 @@ else
             "overview and ranking disagree on the completed best");
         Check(Player(self).SoloRaidData[raidId].SoloRaidLevels.Single().Logs.Count == 5, "completed best squad logs missing");
     });
+    await Test("retry on team four keeps three results, then only the real fifth team settles", async () =>
+    {
+        Best(self, 7_044_667_887);
+        await Open(self);
+        long[] damage = [10_178_697_913, 4_448_920_792, 9_722_011_990, 2_912_651_197];
+        for (int n = 1; n <= 3; n++) await Damage(self, damage[n - 1], n);
+        var raid = Player(self).SoloRaidData[raidId];
+        string before = JsonConvert.SerializeObject(raid);
+        foreach (var result in new[] { 4, 4, 6 })
+        {
+            var retry = await Damage(self, 931_200_051, 4, result);
+            Check(retry is { PeriodResult: SoloRaidPeriodResult.Success, RaidJoinCount: 3, Status: SoloRaidStatus.Alive } &&
+                retry.Info.Damage == 24_349_630_695 && retry.JoinData.CsnList.Count == 15 &&
+                JsonConvert.SerializeObject(raid) == before, "restart or maintenance consumed a squad");
+        }
+        var fourth = await Damage(self, damage[3], 4);
+        Check(fourth is { RaidJoinCount: 4, Status: SoloRaidStatus.Alive } && fourth.Info.Damage == 27_262_281_892,
+            "retry damage leaked into settlement");
+        var saved = JsonConvert.DeserializeObject<SoloRaidInfo>(JsonConvert.SerializeObject(raid))!;
+        Player(self).SoloRaidData[raidId] = saved;
+        var level = await Send<ResGetLevelTrialSoloRaid>(self, "/soloraid/trial/getlevel", new ReqGetLevelTrialSoloRaid { RaidLevel = 8 });
+        Check(level.RaidJoinCount == 4 && level.Raid.Damage == damage.Sum() && level.JoinData.CsnList.Distinct().Count() == 20,
+            "the four squads could not resume");
+        Check(NetScore((await Ranking(self)).User.Damage) == 7_044_667_887, "unfinished retry replaced the previous best");
+        var pending = await Damage(self, 800, 5, 4);
+        Check(pending.RaidJoinCount == 4 && pending.Status == SoloRaidStatus.Alive, "retry on final squad settled the run");
+        var last = await Damage(self, 123, 5);
+        Check(last is { RaidJoinCount: 5, Status: SoloRaidStatus.Kill } && last.Info.Damage == damage.Sum() + 123 &&
+            last.JoinData.CsnList.Distinct().Count() == 25, "the real fifth squad did not finish the run");
+        var record = await RankerSquad(other, (long)self, raidId);
+        Check(record.Logs.Select(x => x.Damage).SequenceEqual(damage.Append(123L)), "leaderboard published the discarded attempt");
+    });
+    await Test("repeated squad reports cannot consume another slot even after reloading", async () =>
+    {
+        await Open(self);
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Damage(self, 700, 3))));
+        var user = Player(self);
+        var raid = user.SoloRaidData[raidId] = JsonConvert.DeserializeObject<SoloRaidInfo>(
+            JsonConvert.SerializeObject(user.SoloRaidData[raidId]))!;
+        await Damage(self, 999, 3, squad: 4);
+        await Damage(self, 999, 4, squad: 3);
+        var current = raid.SoloRaidLevels.Single();
+        Check(current.IsOpen && current.RaidJoinCount == 1 && current.TotalDamage == 700 && current.Logs.Count == 1,
+            "duplicate request, team number or squad counted twice");
+        foreach (int team in new[] { 1, 5, 4, 2 }) await Damage(self, 100, team);
+        Check(NetScore((await Ranking(self)).User.Damage) == 1_100, "different squads in non-numeric order failed");
+        var late = await Damage(self, 999, 2);
+        Check(late.PeriodResult == SoloRaidPeriodResult.Failure && current.TotalDamage == 1_100, "late packet changed a closed run");
+    });
     await Test("explicitly closing a partial attempt commits its result without lowering the old best", async () =>
     {
         Best(self, 100);
@@ -637,9 +686,23 @@ Task<ResGetSoloRaidRankerSquad> RankerSquad(ulong viewer, long target, int reque
 async Task<int> BadgeNormalPlayCount(ulong id) =>
     (await Send<ResPermanentContentBadgeData>(id, "/badge/permanentcontent", new ReqPermanentContentBadgeData())).TodaySoloRaidNormalPlayCount;
 Task<ResOpenSoloRaidTrial> Open(ulong id) => Send<ResOpenSoloRaidTrial>(id, "/soloraid/trial/open", new ReqOpenSoloRaidTrial { RaidLevel = 8 });
-Task<ResSetSoloRaidTrialDamage> Damage(ulong id, long damage) => Send<ResSetSoloRaidTrialDamage>(id, "/soloraid/trial/setdamage",
-    new ReqSetSoloRaidTrialDamage { RaidLevel = 8, Damage = damage, AntiCheatBattleData = new()
-        { Characters = { new NetAntiCheatCharacter { Tid = tid, Csn = 1, Slot = 1, CharacterSpec = new() { Level = 237, Combat = 1234 } } } } });
+Task<ResSetSoloRaidTrialDamage> Damage(ulong id, long damage, int team = 0, int result = 1, int squad = 0)
+{
+    if (team == 0)
+        team = (Player(id).SoloRaidData.GetValueOrDefault(raidId)?.SoloRaidLevels
+            .FirstOrDefault(x => x.Type == SoloRaidType.Trial && x.IsOpen)?.RaidJoinCount ?? 0) + 1;
+    var req = new ReqSetSoloRaidTrialDamage
+    {
+        RaidLevel = 8, Team = team, BattleResult = result, Damage = damage, AntiCheatBattleData = new()
+    };
+    for (int slot = 1; slot <= 5; slot++)
+        req.AntiCheatBattleData.Characters.Add(new NetAntiCheatCharacter
+        {
+            Tid = tid, Csn = (squad == 0 ? team : squad) * 10 + slot, Slot = slot,
+            CharacterSpec = new() { Level = 237, Combat = 1234 }
+        });
+    return Send<ResSetSoloRaidTrialDamage>(id, "/soloraid/trial/setdamage", req);
+}
 async Task<T> Send<T>(ulong id, string route, IMessage request, int expectedStatus = 200) where T : IMessage<T>, new()
 {
     using var scope = services.CreateScope();
