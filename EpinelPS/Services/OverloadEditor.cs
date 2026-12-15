@@ -102,10 +102,9 @@ public static class OverloadEditor
             if (patch.UseRecommendation)
             {
                 if (before.Recommendation is not { Blocked: null, Slots.Length: 4 } plan ||
-                    choices.Length != 4 || choices.Any(c => c.Level != plan.Slots[c.Slot].Level ||
-                        !c.Effects.SequenceEqual(plan.Slots[c.Slot].Effects)))
+                    choices.Length != 4 || choices.Any(c => !OverloadRecommendation.MatchesPreview(
+                        c, plan.Slots[c.Slot], before.Slots[c.Slot])))
                     throw new BadHttpRequestException("推荐配置已变更或无法应用，请重新载入。", 409);
-                choices = plan.Slots;
             }
 
             var data = GameData.Instance;

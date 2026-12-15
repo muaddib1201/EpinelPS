@@ -677,6 +677,56 @@ await Run("Quiry Blind Rudolph matches 4/4/2/2, honors locked positions and roun
     Check(View().Recommendation is { Blocked:not null, Slots.Length:0 }, "incompatible lock ignored");
 });
 
+await Run("OL preview permits only in-piece permutations, persists the exact order and protects gaps and locks", () =>
+{
+    Reset(3110701,0);
+    var user = Current();
+    user.Characters[0].Tid = 203401;
+    GearView View() => OverloadEditor.Read(user,1001);
+    GearChoice[] Plan(GearView v) => v.Recommendation!.Slots;
+    var start = View();
+    var slots = Plan(start).Select(c=> c with {Effects = c.Effects.Reverse().ToArray()}).ToArray();
+    void Reject(GearView original, GearChoice[] bad)
+    {
+        var snapshot = Snapshot();
+        try { OverloadEditor.Save(user,1001,new(original.Revision,bad,true)); throw new Exception("illegal permutation"); }
+        catch (BadHttpRequestException ex) { Check(ex.StatusCode == 409 && Snapshot() == snapshot, "changed inventory"); }
+    }
+    // The totals are still correct when the two accessories trade effects, but the pieces are wrong.
+    var swapped = slots.Select(c => c with {Effects=c.Effects.Select(id => id switch {
+        7000715 => 7001215, 7001215 => 7000715, _ => id }).ToArray()}).ToArray();
+    Reject(start,swapped);
+    var changedTier = slots.Select(c => c with {Effects=c.Effects.Select(id=>id==7000815 ? 7000814 : id).ToArray()}).ToArray();
+    Reject(start,changedTier);
+    OverloadEditor.Save(user,1001,new(start.Revision,slots,true));
+    Persisted();
+    user = Current();
+    var saved = View();
+    Check(slots.All(c => c.Effects.SequenceEqual(saved.Slots[c.Slot].Effects) &&
+        c.Effects.SequenceEqual(Plan(saved)[c.Slot].Effects)), "applied order changed on reload");
+    var head = user.Items.Single(i=>i.Csn==1001 && i.Position==0);
+    user.EquipmentAwakenings.Single(a=>a.Isn==head.Isn).Option.Option1Lock=true;
+    var locked = View();
+    var invalid = Plan(locked).ToArray();
+    invalid[0] = invalid[0] with { Effects = invalid[0].Effects.Reverse().ToArray() };
+    Reject(locked,invalid);
+    var reordered = Plan(locked).ToArray();
+    var ids = reordered[0].Effects;
+    reordered[0] = reordered[0] with { Effects = [ids[0],ids[2],ids[1]] };
+    var updated = OverloadEditor.Save(user,1001,new(locked.Revision,reordered,true));
+    Check(updated.Slots[0].Locked[0] && updated.Slots[0].Effects.SequenceEqual(reordered[0].Effects), "lock changed on shuffle");
+    Reset(3110701,0);
+    user = Current();
+    user.Characters[0].Tid = data.CharacterTable.Values.First(c=>c.NameCode==5049).Id;
+    var sparse = View();
+    var moveGap = Plan(sparse).ToArray();
+    var two = moveGap[0].Effects;
+    Check(two[0] != 0 && two[1] != 0 && two[2] == 0, "sparse order");
+    moveGap[0] = moveGap[0] with { Effects = [two[0],0,two[1]] };
+    Reject(sparse,moveGap);
+    return Task.CompletedTask;
+});
+
 await Run("admin gear page renders and enforces authentication, CSRF and revision checks", async () =>
 {
     Reset(3110701,0);

@@ -36,7 +36,10 @@
                 <div id="ol-preview">
                     <div class="ol-line mb-3">
                         <div class="ol-targets" id="ol-targets"></div>
-                        <a id="ol-source" class="small" target="_blank" rel="noopener noreferrer"></a>
+                        <div class="ol-line">
+                            <a id="ol-source" class="small" target="_blank" rel="noopener noreferrer"></a>
+                            <button id="ol-shuffle" type="button" class="btn btn-sm btn-outline-secondary" title="仅调整各件装备未锁定的词条顺序">换个顺序</button>
+                        </div>
                     </div>
                     <div class="ol-grid" id="ol-plan"></div>
                     <div class="ol-line mt-3">
@@ -81,7 +84,7 @@
     @@container (max-width: 45rem) { #ol-editor #ol-parts { grid-template-columns:1fr } }
     @@container (max-width: 32rem) { #ol-editor .ol-grid { grid-template-columns:1fr } #ol-editor .ol-next { padding:.75rem } }
     @@container (max-width: 26rem) { #ol-editor .ol-piece .ol-row { grid-template-columns:1fr } }
-    #ol-editor #ol-refresh { color:inherit; border:1px solid #8294a588 }
+    #ol-editor #ol-refresh, #ol-editor #ol-shuffle { color:inherit; border:1px solid #8294a588 }
     #ol-editor .ol-piece { padding:1rem; border:1px solid #8193a566; border-radius:.75rem; min-width:0 }
     #ol-editor .ol-piece.ol-active { border-color:#229a89; box-shadow:inset 3px 0 #229a89 }
     #ol-editor .ol-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.4rem; margin-top:.55rem }
@@ -171,6 +174,25 @@
         get('manual').hidden = wiki;
         summary();
     }
+    function movable(s) {
+        return [0,1,2].filter(i => s.effects[i] && !current.slots[s.slot].locked[i]);
+    }
+    function shufflePreview() {
+        if (saving || !current?.recommendation) return;
+        const plan = current.recommendation;
+        for (const slot of plan.slots) {
+            const indices = movable(slot);
+            if (indices.length < 2) continue;
+            // Choose a different permutation for each piece. Locked and vacant rows stay put.
+            const orders = indices.length === 2 ? [[1,0]] : [[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+            const order = orders[Math.floor(Math.random() * orders.length)];
+            const ids = indices.map(i => slot.effects[i]);
+            indices.forEach((row,i) => slot.effects[row] = ids[order[i]]);
+        }
+        get('plan').replaceChildren(...plan.slots.map(s => card(s,true)));
+        summary();
+        message('仅调整了推荐预览的顺序，当前装备未变。');
+    }
     function showPlan(plan) {
         const valid = plan?.slots.length === 4 && !plan.blocked;
         get('block').hidden = valid;
@@ -250,6 +272,7 @@
         get('wiki').disabled = saving || selected.length > 0 || plan?.slots.length !== 4;
         get('edit').disabled = saving;
         get('equip').disabled = get('wiki').disabled || matches;
+        get('shuffle').disabled = get('wiki').disabled || !plan.slots.some(s => movable(s).length > 1);
         get('equip').textContent = matches ? '当前装备已符合推荐' : '按推荐一键配齐满级 OL';
         get('summary').textContent = selected.length ? '已选 ' + selected.length + ' 件 · 修改后自动勾选' : '勾选部位可单独换装';
         for (const el of [picker,search]) el.disabled = saving || selected.length > 0;
@@ -291,6 +314,7 @@
         finally { saving = false; get('parts').inert = false; summary(); }
     }
     get('wiki').onclick = () => mode(true);
+    get('shuffle').onclick = shufflePreview;
     get('edit').onclick = () => mode(false);
     get('save').onclick = () => save(false);
     get('equip').onclick = () => save(true);

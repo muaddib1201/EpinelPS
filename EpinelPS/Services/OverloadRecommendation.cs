@@ -79,6 +79,32 @@ public static class OverloadRecommendation
             }
             return false;
         }
-        return Assign(0) ? new(build.Slug, NikkeHubBuild.Snapshot, targets, result, null) : Block(conflict);
+        if (!Assign(0)) return Block(conflict);
+        foreach (var choice in result)
+        {
+            var current = worn[choice.Slot];
+            var row = choice.Effects;
+            // Keep the applied order on reload, including any gap between effects.
+            if (current.Overload && current.Effects[0] != 0 &&
+                current.Effects.Order().SequenceEqual(row.Order()))
+            {
+                current.Effects.CopyTo(row, 0);
+                continue;
+            }
+            // Shuffle each piece independently after assigning groups. Never move a lock or an empty row.
+            var movable = Enumerable.Range(0, 3).Where(i => row[i] != 0 && !current.Locked[i]).ToArray();
+            var ids = movable.Select(i => row[i]).ToArray();
+            Random.Shared.Shuffle(ids);
+            for (int i = 0; i < ids.Length; i++) row[movable[i]] = ids[i];
+        }
+        return new(build.Slug, NikkeHubBuild.Snapshot, targets, result, null);
     }
+
+    // A fresh read can produce another order. Accept the preview's permutation only
+    // within its own piece, preserving the exact tier IDs, locks and empty positions.
+    internal static bool MatchesPreview(GearChoice choice, GearChoice template, GearSlot current) =>
+        choice.Level == template.Level &&
+        choice.Effects.Order().SequenceEqual(template.Effects.Order()) &&
+        Enumerable.Range(0, 3).All(i => (!current.Locked[i] && template.Effects[i] != 0) ||
+            choice.Effects[i] == template.Effects[i]);
 }
