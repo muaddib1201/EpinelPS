@@ -6,6 +6,7 @@ using T = EpinelPS.Data.TimingTriggerType;
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("ArenaRegression")]
+[assembly: InternalsVisibleTo("ArenaCalibration")]
 
 namespace EpinelPS.LobbyServer.Arena;
 
@@ -14,6 +15,10 @@ namespace EpinelPS.LobbyServer.Arena;
 internal sealed partial class ChampionBattle
 {
     const int Limit = 60_000, Gauge = 1_000_000;
+    // Seasons from this rule set on freeze equipment, cubes, collections, bond and research with each lineup.
+    internal const int BuildRules = 3;
+    // New seasons stay on the old rules until client battle reports confirm the panel formulas (ArenaCalibration).
+    internal static int SeasonRules { get; set; }
     readonly List<CupEvent> events = new(1024);
     readonly Fighter[] units = new Fighter[10];
     readonly Team[] teams = [new(), new()];
@@ -43,13 +48,17 @@ internal sealed partial class ChampionBattle
         public CharacterShotRecord Shot = shot;
         public int Hp = data.Hp, MaxHp = data.Hp, Ammo = Math.Max(1, shot.MaxAmmo), Rpm = Math.Max(60, shot.RateOfFire);
         public int Next, Cooldown, Shots, Stun, BurstCount;
-        public int BarrierId, Shield, Cover = data.Hp / 2, Decoy, DecoyUntil;
+        public int BarrierId, Shield, Cover = data.Hp / 2, BaseCover = data.Hp / 2, MaxCover = data.Hp / 2, CoverDefense, Decoy, DecoyUntil;
+        // Full upgrades are known. Older lineups keep the approximations they were seeded with.
+        public bool Detailed;
+        public int UltimateId = row.UltiSkillId;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
         public int MarkedUntil, MarkLimit, MarkDamage;
         public CharacterSkillRecord? LockOn;
         public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
+        public readonly List<FunctionRecord> Upgrades = [];
         public readonly Dictionary<T,List<FunctionRecord>> Passives = [];
         public readonly Dictionary<int,int> Counts = [], Uses = [], Modifiers = [];
         public readonly Dictionary<int,Effect> Buffs = [];
@@ -91,6 +100,29 @@ internal sealed partial class ChampionBattle
         return found;
     }
 
+    static Fighter CreateDetailed(int index, ChampionSlot slot, int level, GameData db, double correction)
+    {
+        var c = db.CharacterTable[slot.Tid];
+        var t = slot.Training!;
+        var panel = CombatBuild.Stats(c, level, t, slot.Build!);
+        int Stat(double v) => (int)Math.Clamp(Math.Round(v * correction), 1, int.MaxValue);
+        var f = new Fighter(index, new(slot.Tid, slot.Costume, slot.Power, slot.Burst, Stat(panel.Hp), Stat(panel.Attack),
+            Stat(panel.Defense), t.Skill1, t.Skill2, t.Ultimate), c, db.CharacterShots[c.ShotId]) { Detailed = true };
+        if (CombatBuild.Cover(level) is { } cover)
+        {
+            f.Cover = f.BaseCover = f.MaxCover = (int)Math.Clamp(cover.LevelHp, 1, int.MaxValue);
+            f.CoverDefense = cover.LevelDefence;
+        }
+        var effects = CombatBuild.Effects(c, slot.Build!);
+        var first = effects.Replacements.GetValueOrDefault(1, (c.Skill1Table, c.Skill1Id));
+        var second = effects.Replacements.GetValueOrDefault(2, (c.Skill2Table, c.Skill2Id));
+        f.UltimateId = effects.Replacements.GetValueOrDefault(3, (TableType.CharacterSkill, c.UltiSkillId)).Item2;
+        LoadSkill(f, 1, first.Item1, first.Item2, t.Skill1);
+        LoadSkill(f, 2, second.Item1, second.Item2, t.Skill2);
+        foreach (int id in effects.StateEffects) LoadUpgrade(f, id);
+        return f;
+    }
+
     static Fighter Create(int index, ChampionSlot slot, int level, GameData db, double correction)
     {
         var c = db.CharacterTable[slot.Tid];
@@ -123,6 +155,8 @@ internal sealed partial class ChampionBattle
         var squads = new[] { red, blue }.Select(t => t.Slots.Where(s => s.Round == round).OrderBy(s => s.Slot).ToArray()).ToArray();
         if (squads.Any(s => s.Length != 5)) throw new InvalidDataException("Incomplete champion lineup");
         var db = GameData.Instance;
+        // Never mix rule sets inside one battle.
+        bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();
         int group = int.TryParse(db.GameSettings.GetValueOrDefault("ArenaStageStatIncreaseGroupId")?.Value, out var idGroup)
             ? idGroup : 0;
@@ -135,7 +169,8 @@ internal sealed partial class ChampionBattle
             for (int j = 0; j < 5; j++)
             {
                 int i = side * 5 + j;
-                sim.units[i] = Create(i, squads[side][j], level, db, correction);
+                sim.units[i] = detailed ? CreateDetailed(i, squads[side][j], level, db, correction)
+                    : Create(i, squads[side][j], level, db, correction);
             }
         }
         return sim.Fight(round, level, seed);
@@ -151,6 +186,8 @@ internal sealed partial class ChampionBattle
 
     CupReplay Fight(int round, int level, uint seed)
     {
+        foreach (var u in units)
+            foreach (var f in u.Upgrades) ApplyUpgrade(u, f);
         foreach (var u in units) Trigger(u, T.OnStart);
         foreach (var u in units)
         {

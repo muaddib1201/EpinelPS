@@ -13,6 +13,10 @@ public sealed class ChampionSeason
     // Frozen NPC profiles shared by qualifying groups and spectator pages.
     public List<ChampionSeed>? ExhibitionPlayers { get; set; }
     public int Level { get; set; }
+    // 0: lineups carry level, limit break and skills only. 3: they also freeze equipment and other upgrades.
+    // Fixed when the season is created, so both sides of every match use the same rules.
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+    public int Rules { get; set; }
     public int TeamCount { get; set; }
     public List<ChampionSeed> Players { get; set; } = [];
     public List<ChampionMatch> Matches { get; set; } = [];
@@ -37,8 +41,26 @@ public sealed record ChampionSlot(int Round, int Slot, long Csn, int Tid, int Co
 {
     [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
     public CupTraining? Training { get; init; }
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public CupBuild? Build { get; init; }
 }
 public sealed record CupTraining(int Grade, int Skill1, int Skill2, int Ultimate);
+// Raw upgrade levels rather than computed stats. Zero and missing entries are omitted from the save.
+[Newtonsoft.Json.JsonObject(ItemNullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+public sealed record CupBuild
+{
+    public List<CupGear>? Gear { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int Cube { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int CubeLevel { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int Favorite { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int FavoriteLevel { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int Bond { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int PersonalResearch { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int ClassResearch { get; init; }
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)] public int CorporationResearch { get; init; }
+}
+[Newtonsoft.Json.JsonObject(ItemNullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+public sealed record CupGear(int Tid, int Level, int Corp, int[]? Options);
 public sealed class ChampionMatch
 {
     public byte[] Id { get; set; } = [];

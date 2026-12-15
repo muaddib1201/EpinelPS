@@ -34,6 +34,29 @@ internal sealed partial class ChampionBattle
         }
     }
 
+    // Equipment lines, cubes and collections. Constant bonuses are added per source because two pieces
+    // can carry the same line; anything conditional goes through the ordinary trigger system.
+    static void LoadUpgrade(Fighter u, int id)
+    {
+        var db = GameData.Instance;
+        var state = db.StateEffects[id];
+        foreach (int key in state.Functions.Select(x => x.Function).Concat(state.UseFunctionIdList)
+                     .Concat(state.HurtFunctionIdList).Where(x => x > 0).Distinct())
+        {
+            if (!db.FunctionRecords.TryGetValue(key, out var f)) continue;
+            bool constant = f.TimingTriggerType is T.OnStart or T.None && f.StatusTriggerType == S.None &&
+                f.StatusTrigger2Type == S.None && f.DurationType == DurationType.Battles && f.DelayValue == 0 &&
+                f.FunctionTarget is FunctionTarget.Self or FunctionTarget.UserCover && (int)f.FunctionType < u.Stats.Length;
+            if (constant) u.Upgrades.Add(f);
+            else
+            {
+                var trigger = f.TimingTriggerType == T.None ? T.OnStart : f.TimingTriggerType;
+                if (!u.Passives.TryGetValue(trigger, out var list)) u.Passives.Add(trigger, list = []);
+                list.Add(f);
+            }
+        }
+    }
+
     void Repeat(Fighter u, FunctionRecord f) => Later(Math.Max(50, f.TimingTriggerValue * 10), () =>
     {
         if (u.Hp > 0 && u.Stun <= now)

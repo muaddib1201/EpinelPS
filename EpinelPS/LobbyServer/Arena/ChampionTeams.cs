@@ -20,6 +20,7 @@ internal sealed partial class ArenaService
     {
         var rule = GameData.Instance.ChampionRules.Values.FirstOrDefault();
         var cup = new ChampionSeason { StartUtc = start, EndUtc = end,
+            Rules = ChampionBattle.SeasonRules,
             Level = rule?.CharacterLv is > 0 and <= 1000 ? rule.CharacterLv : 400,
             TeamCount = rule?.TeamCount == 3 ? 3 : 5 };
         var entrants = Participants(true).Where(u => u.Arena!.SpecialJoinedUtc <= start && Points(u) > 0)
@@ -53,15 +54,25 @@ internal sealed partial class ArenaService
         return null;
     }
 
-    private static ChampionSlot Snapshot(User owner, CharacterModel c, int level, int round, int slot) =>
-        new(round, slot, c.Csn, c.Tid, c.CostumeId, FormulaUtils.CalculateCP(owner, c.Csn, level),
-            (int)GameData.Instance.CharacterTable[c.Tid].UseBurstSkill)
-        { Training = new(c.Grade, c.Skill1Lvl, c.Skill2Lvl, c.UltimateLevel) };
+    // inventory is null for seasons that started before upgrades were part of a lineup.
+    private static ChampionSlot Snapshot(User owner, CharacterModel c, int level, int round, int slot, CombatBuild.Inventory? inventory)
+    {
+        var row = GameData.Instance.CharacterTable[c.Tid];
+        var training = new CupTraining(c.Grade, c.Skill1Lvl, c.Skill2Lvl, c.UltimateLevel);
+        var build = inventory?.Freeze(c);
+        int power = build == null ? FormulaUtils.CalculateCP(owner, c.Csn, level)
+            : CombatBuild.LevelStats(row, level) == null ? 0 : CombatBuild.Stats(row, level, training, build).Power;
+        return new(round, slot, c.Csn, c.Tid, c.CostumeId, power, (int)row.UseBurstSkill) { Training = training, Build = build };
+    }
+
+    private static CombatBuild.Inventory? Upgrades(User owner, ChampionSeason cup) =>
+        cup.Rules >= ChampionBattle.BuildRules ? new(owner) : null;
 
     private static ChampionLineup? AutoLineup(User owner, ChampionSeason cup)
     {
+        var upgrades = Upgrades(owner, cup);
         var pool = owner.Characters.Where(c => GameData.Instance.CharacterTable.ContainsKey(c.Tid))
-            .Select(c => Snapshot(owner, c, cup.Level, 0, 0)).Where(c => c.Power > 0)
+            .Select(c => Snapshot(owner, c, cup.Level, 0, 0, upgrades)).Where(c => c.Power > 0)
             .OrderByDescending(c => c.Power).ThenBy(c => c.Csn)
             .DistinctBy(c => GameData.Instance.CharacterTable[c.Tid].NameCode).ToList();
         if (pool.Count < 5 * cup.TeamCount) return null;
@@ -110,6 +121,7 @@ internal sealed partial class ArenaService
             !req.Teams.Select(t => t.TeamNumber).Order().SequenceEqual(Enumerable.Range(1, Cup.TeamCount)))
             throw new BadHttpRequestException("Invalid championship team numbers.", 400);
         var names = new HashSet<int>();
+        var upgrades = Upgrades(user, Cup);
         var roster = new List<ChampionSlot>();
         foreach (var team in req.Teams.OrderBy(t => t.TeamNumber))
         {
@@ -120,7 +132,7 @@ internal sealed partial class ArenaService
                 var c = user.GetCharacterBySerialNumber(slot.Value);
                 if (slot.ValueType != 0 || c == null || !GameData.Instance.CharacterTable.TryGetValue(c.Tid, out var row)
                     || !names.Add(row.NameCode)) throw new BadHttpRequestException("Use distinct owned characters.", 400);
-                roster.Add(Snapshot(user, c, Cup.Level, team.TeamNumber, slot.Slot));
+                roster.Add(Snapshot(user, c, Cup.Level, team.TeamNumber, slot.Slot, upgrades));
             }
         }
         player.Lineups.RemoveAll(t => t.Stage == (int)stage.Value);

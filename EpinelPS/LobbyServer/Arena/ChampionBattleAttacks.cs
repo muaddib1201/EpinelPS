@@ -10,7 +10,8 @@ namespace EpinelPS.LobbyServer.Arena;
 
 internal sealed partial class ChampionBattle
 {
-    static int Magazine(Fighter u) => Math.Clamp(u.Shot.MaxAmmo + u.Stat(F.StatAmmo), 1, 9999);
+    static int Magazine(Fighter u) => Math.Clamp(u.Shot.MaxAmmo + u.Stat(F.StatAmmo) +
+        (u.Detailed ? Percent(u.Shot.MaxAmmo, u.Stat(F.StatAmmoLoad)) : 0), 1, 9999);
 
     int Interval(Fighter u, bool first)
     {
@@ -115,7 +116,7 @@ internal sealed partial class ChampionBattle
             if ((radius > 0 || pierce) && x.Cover > 0)
             {
                 contacts++;
-                x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Attack(u)*ratio,1,int.MaxValue));
+                x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Math.Max(1,Attack(u)-x.CoverDefense)*ratio,1,int.MaxValue));
                 if (x.Cover == 0) Log(CupAction.CoverBreak,u,x);
                 Trigger(x,T.OnCoverHurtRatio,u);
             }

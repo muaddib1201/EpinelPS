@@ -1,0 +1,60 @@
+"""Assemble a stand-alone calibration server from a published build.
+
+The live folder is only read, and only the files listed below are taken from it. Its saves
+(db.json, epinelps.db*) are never copied or opened.
+"""
+import argparse, shutil, subprocess, sys
+from pathlib import Path
+
+FILES = ['appsettings.json', 'gamecommon.json', 'gameconfig.json', 'gameversion.json', 'log4net.config',
+         'myCA.pem', 'myCA.pfx', 'site.pfx', 'sodium.dll', 'web.config']
+FOLDERS = ['cache', 'wwwroot']
+
+# cmd.exe reads batch files in the OEM code page, so messages stay ASCII.
+START = r'''@echo off
+setlocal
+title NIKKE arena calibration server
+cd /d "%~dp0"
+tasklist /FI "IMAGENAME eq EpinelPS.exe" | find /I "EpinelPS.exe" >nul
+if not errorlevel 1 (
+  echo The normal local server is still running. Close the game and that server window first.
+  pause
+  exit /b 1
+)
+set "NIKKE_ARENA_CALIBRATION=%~dp0reports"
+echo Calibration server. Separate save, the normal save is not used.
+echo Login: calibration@nikke.local   Password: calib400
+EpinelPS.exe --headless
+pause
+'''
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--live', type=Path, required=True)
+    p.add_argument('--publish', type=Path, required=True)
+    p.add_argument('--tool', type=Path, required=True, help='ArenaCalibration.exe')
+    p.add_argument('--out', type=Path, required=True)
+    a = p.parse_args()
+    live, out = a.live.resolve(), a.out.resolve()
+    if out.exists():
+        sys.exit(f'{out} already exists')
+    if out == live or live in out.parents:
+        sys.exit('Output must be outside the live server folder')
+    shutil.copytree(a.publish, out, ignore=shutil.ignore_patterns('db.json*', 'epinelps.db*'))
+    for name in FILES:
+        if (live / name).is_file():
+            shutil.copy2(live / name, out / name)
+    for name in FOLDERS:
+        shutil.copytree(live / name, out / name, dirs_exist_ok=True)
+    packs = list((out / 'cache').rglob('StaticData.pack'))
+    if len(packs) != 1:
+        sys.exit(f'Expected one StaticData.pack, found {len(packs)}')
+    with (out / 'setup.log').open('w', encoding='utf-8') as log:
+        subprocess.run([str(a.tool.resolve()), 'prepare', str(packs[0]), str(out)], check=True, stdout=log, stderr=subprocess.STDOUT)
+    (out / 'start-calibration.cmd').write_text(START, encoding='ascii', newline='\r\n')
+    for name in ('db.json', 'epinelps.db', 'EpinelPS.exe', 'site.pfx'):
+        if not (out / name).is_file():
+            sys.exit('Missing ' + name)
+    print(out)
+
+main()

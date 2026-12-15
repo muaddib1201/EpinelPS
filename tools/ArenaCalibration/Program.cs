@@ -1,0 +1,271 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using EpinelPS;
+using EpinelPS.Data;
+using EpinelPS.Database;
+using EpinelPS.LobbyServer.Arena;
+using EpinelPS.Models;
+using EpinelPS.Services;
+using EpinelPS.Utils;
+using Google.Protobuf;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Newtonsoft.Json.Linq;
+
+// Builds the save for a separate calibration server and reads the reports it collects.
+//   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
+//   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
+//   compare <report folder>                     predicted against reported panel stats
+if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
+if (args.Length != 3 || args[0] is not ("prepare" or "verify"))
+{
+    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | compare <report folder>");
+    return 2;
+}
+
+const string Email = "calibration@nikke.local", Password = "calib400";
+string output = Path.GetFullPath(args[2]);
+Directory.CreateDirectory(output);
+foreach (string name in new[] { "db.json", "epinelps.db" })
+    if (File.Exists(Path.Combine(output, name))) throw new InvalidOperationException($"{name} already exists in {output}");
+
+string save = Path.Combine(AppContext.BaseDirectory, "db.json");
+File.WriteAllText(save, "{}");
+var db = new GameData(args[1]);
+typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, db);
+await GameDataInitializer.InitializeGameData(new Progress<double>());
+GameContext.InitializeOptions($"Data Source={Path.Combine(output, "epinelps.db")}", "sqlite");
+using var context = GameContext.CreateNew();
+context.Database.Migrate();
+GameContext.SetInstance(context);
+
+var shown = db.CharacterTable.Values.Where(c => c.IsVisible && c.UltiSkillId > 0 && c.GradeCoreId is 1 or 101 && c.IsVisible).ToArray();
+CharacterRecord Find(string what, Func<CharacterRecord, bool> match, List<CharacterRecord> taken)
+{
+    var row = shown.Where(c => match(c) && taken.All(t => t.NameCode != c.NameCode)).OrderBy(c => c.Order).FirstOrDefault()
+        ?? throw new InvalidDataException("No character for " + what);
+    taken.Add(row);
+    return row;
+}
+bool HasFavorite(CharacterRecord c) => db.FavoriteItemTable.Values.Any(f => f.NameCode == c.NameCode);
+var cast = new List<CharacterRecord>();
+// One squad for everybody: every class, three rarity/manufacturer combinations and a full burst chain.
+Find("burst 1 supporter", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step1 && c.Class == CharacterClassType.Supporter && c.Corporation == CorporationType.TETRA, cast);
+Find("burst 2 defender", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step2 && c.Class == CharacterClassType.Defender && c.Corporation == CorporationType.ELYSION, cast);
+Find("burst 3 attacker with favorite item", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step3 && c.Class == CharacterClassType.Attacker && HasFavorite(c), cast);
+Find("burst 3 pilgrim", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step3 && c.Corporation == CorporationType.PILGRIM && c.Class == CharacterClassType.Attacker, cast);
+Find("SR unit", c => c.OriginalRare == OriginalRareType.SR && c.Class == CharacterClassType.Attacker, cast);
+
+User NewUser(string email, string nickname, string description)
+{
+    string hash = Convert.ToHexString(MD5.HashData(Encoding.ASCII.GetBytes(Password))).ToLowerInvariant();
+    var account = AccountRegistrationService.Register(context, email, hash);
+    context.Users.Find(account.ID)!.Nickname = nickname;
+    context.SaveChanges();
+    var user = JsonDb.GetUser(account.ID)!;
+    user.Description = description;
+    var done = AdminCommands.CompleteAllStages(user.ID);
+    if (!done.ok) throw new InvalidOperationException("Stages: " + done.error);
+    AdminCommands.FinishAllTutorials(user);
+    return user;
+}
+
+void Upgrade(User user, Spec[] specs, int research)
+{
+    foreach (var stat in db.RecycleResearchStats.Keys)
+        if (research > 0) user.ResearchProgress[stat] = new RecycleRoomResearchProgress { Level = research,
+            Hp = db.RecycleResearchStats[stat].Hp * research, Attack = db.RecycleResearchStats[stat].Attack * research, Defense = db.RecycleResearchStats[stat].Defence * research };
+    // Keep only the five test units so nothing else can slip into a team.
+    user.Characters.RemoveAll(c => cast.Any(r => r.NameCode == db.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode));
+    user.ArenaHarmonyCubeAssignments = [];
+    var csns = new List<long>();
+    for (int i = 0; i < 5; i++)
+    {
+        var (row, s) = (cast[i], specs[i]);
+        int grade = Math.Min(s.Grade, row.OriginalRare == OriginalRareType.SR ? 2 : 10);
+        var evolved = db.CharacterTable.Values.First(c => c.NameCode == row.NameCode && c.GradeCoreId == row.GradeCoreId + grade);
+        var unit = new CharacterModel { Csn = user.GenerateUniqueCharacterId(), Tid = evolved.Id, Grade = grade, Level = 400,
+            Skill1Lvl = s.Skill, Skill2Lvl = s.Skill, UltimateLevel = s.Skill };
+        user.Characters.Add(unit);
+        csns.Add(unit.Csn);
+        user.BondInfo.RemoveAll(b => b.NameCode == row.NameCode);
+        user.BondInfo.Add(new NetUserAttractiveData { NameCode = row.NameCode, Lv = s.Bond });
+        for (int position = 0; position < 4 && s.Tier > 0; position++)
+        {
+            int tid = 3000000 + (position + 1) * 100000 + (int)ClassDigit(row.Class) * 10000 + s.Tier * 100 + 1;
+            if (!db.ItemEquipTable.ContainsKey(tid)) throw new InvalidDataException("No gear " + tid);
+            var item = new DbItemData { ItemType = tid, Count = 1, Csn = unit.Csn, Level = s.GearLevel, Position = position,
+                Corp = s.SameMaker ? (int)row.Corporation : 0, Isn = user.GenerateUniqueItemId() };
+            user.Items.Add(item);
+            if (s.Tier == 10 && s.Lines != null) user.EquipmentAwakenings.Add(new EquipmentAwakeningData { Isn = item.Isn,
+                Option = new NetEquipmentAwakeningOption { Option1Id = s.Lines[0], Option2Id = s.Lines[1], Option3Id = s.Lines[2] } });
+        }
+        if (s.Cube > 0)
+        {
+            var cube = new DbItemData { ItemType = s.Cube, Count = 1, Level = s.CubeLevel, Isn = user.GenerateUniqueItemId(), CsnList = [unit.Csn] };
+            user.Items.Add(cube);
+            user.ArenaHarmonyCubeAssignments[cube.Isn] = [unit.Csn];
+        }
+        if (s.Collection != Collection.None)
+        {
+            var weapon = db.CharacterShots[row.ShotId].WeaponType;
+            var item = s.Collection == Collection.Favorite ? db.FavoriteItemTable.Values.First(f => f.NameCode == row.NameCode)
+                : db.FavoriteItemTable.Values.First(f => f.NameCode == 0 && f.WeaponType == weapon &&
+                    f.FavoriteRare == (s.Collection == Collection.R ? FavoriteItemRare.R : FavoriteItemRare.SR));
+            user.FavoriteItems.Add(new NetUserFavoriteItemData { FavoriteItemId = user.GenerateUniqueItemId(), Tid = item.Id, Csn = unit.Csn, Lv = s.CollectionLevel });
+        }
+    }
+    foreach (int type in new[] { 3, 4 })
+        user.UserTeams[type] = new NetUserTeamData { Type = type, LastContentsTeamNumber = 1, Teams = { new NetTeamData { TeamNumber = 1,
+            Slots = { csns.Select((csn, i) => new NetTeamSlot { Slot = i + 1, Value = csn }) } } } };
+    user.RepresentationTeamDataNew = [.. csns];
+}
+int ClassDigit(CharacterClassType type) => type switch { CharacterClassType.Attacker => 1, CharacterClassType.Defender => 2, _ => 3 };
+
+// Each opponent isolates different rules, so a single fight exposes five panels.
+int[] ol = [7000815, 7000515, 7000705]; // ATK, element and ammo lines
+var bare = new Spec();
+(string Name, string Note, Spec[] Specs, int Research)[] opponents =
+[
+    ("校准甲", "突破、核心、好感", [bare, bare with { Grade = 3 }, bare with { Grade = 10 }, bare with { Grade = 10, Bond = 40 }, bare with { Grade = 2, Bond = 20 }], 0),
+    ("校准乙", "装备、魔方、收藏品", [bare with { Tier = 9, GearLevel = 5, SameMaker = true }, bare with { Tier = 10, GearLevel = 3, Lines = ol },
+        bare with { Collection = Collection.Favorite, CollectionLevel = 2 }, bare with { Cube = 1000301, CubeLevel = 15 }, bare with { Tier = 9, GearLevel = 1 }], 0),
+    ("校准丙", "全部叠加", [bare with { Grade = 10, Tier = 10, GearLevel = 5, Lines = ol, Bond = 30 }, bare with { Grade = 5, Cube = 1000306, CubeLevel = 7, Bond = 30 },
+        bare with { Grade = 10, Tier = 10, GearLevel = 5, Bond = 30, Collection = Collection.SR, CollectionLevel = 15, Cube = 1000305, CubeLevel = 15 },
+        bare with { Grade = 3, Tier = 9, GearLevel = 5, SameMaker = true, Bond = 40 }, bare with { Grade = 2, Collection = Collection.R, CollectionLevel = 5 }], 60)
+];
+var own = new[] { bare with { Grade = 3, Bond = 10, Tier = 9, GearLevel = 3 }, bare with { Grade = 3, Bond = 10, Cube = 1000303, CubeLevel = 5 }, bare with { Grade = 3, Bond = 10, Tier = 9, GearLevel = 3 },
+    bare with { Grade = 3, Bond = 10 }, bare with { Grade = 1, Bond = 10, Collection = Collection.SR, CollectionLevel = 3 } };
+
+var player = NewUser(Email, "校准员", "竞技场校准专用");
+AdminCommands.AddAllCharacters(player);
+foreach (var c in player.Characters) c.Level = 400;
+Upgrade(player, own, 20);
+player.Currency[(CurrencyType)6001] = 50;
+var rivals = new List<User>();
+foreach (var o in opponents)
+{
+    var user = NewUser($"rival{rivals.Count + 1}@nikke.local", o.Name, o.Note);
+    Upgrade(user, o.Specs, o.Research);
+    rivals.Add(user);
+}
+
+long Power(User user)
+{
+    var inventory = new CombatBuild.Inventory(user);
+    return user.UserTeams[3].Teams[0].Slots.Sum(s =>
+    {
+        var c = user.GetCharacterBySerialNumber(s.Value)!;
+        return (long)CombatBuild.Stats(db.CharacterTable[c.Tid], 400, new(c.Grade, c.Skill1Lvl, c.Skill2Lvl, c.UltimateLevel), inventory.Freeze(c)).Power;
+    });
+}
+// A weaker squad gets a stat penalty in the arena. Skill levels do not touch panels, so use them to level the totals.
+void Balance(User user, long goal)
+{
+    var units = user.UserTeams[3].Teams[0].Slots.Select(s => user.GetCharacterBySerialNumber(s.Value)!).ToArray();
+    foreach (var c in units) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = 1;
+    bool moved = true;
+    while (moved && Power(user) < goal)
+    {
+        moved = false;
+        foreach (var c in units)
+        {
+            foreach (int slot in new[] { 0, 1, 2 })
+            {
+                int old = slot == 0 ? c.Skill1Lvl : slot == 1 ? c.Skill2Lvl : c.UltimateLevel;
+                if (old >= 10) continue;
+                long before = Math.Abs(Power(user) - goal);
+                void Set(int v) { if (slot == 0) c.Skill1Lvl = v; else if (slot == 1) c.Skill2Lvl = v; else c.UltimateLevel = v; }
+                Set(old + 1);
+                if (Math.Abs(Power(user) - goal) < before) moved = true; else Set(old);
+            }
+        }
+    }
+}
+long target = rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = 1; return Power(u); });
+foreach (var u in rivals.Append(player)) Balance(u, target);
+foreach (var u in rivals.Append(player))
+    Console.WriteLine($"{context.Users.Find(u.ID)!.Nickname}: power {Power(u)} ({(Power(u) - target) * 100.0 / target:+0.00;-0.00}%), skills " +
+        string.Join(" ", u.UserTeams[3].Teams[0].Slots.Select(s => u.GetCharacterBySerialNumber(s.Value)!).Select(c => $"{c.Skill1Lvl}/{c.Skill2Lvl}/{c.UltimateLevel}")));
+Console.WriteLine("squad: " + string.Join(", ", cast.Select(c => $"{LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} ({c.Id})")));
+JsonDb.Save();
+
+if (args[0] == "verify")
+{
+    string reports = Path.Combine(output, "reports");
+    Environment.SetEnvironmentVariable(ArenaCalibration.Variable, reports);
+    byte nonce = 1;
+    T Call<T>(Func<ArenaService, T> f)
+    {
+        lock (player)
+        lock (JsonDb.SaveLock)
+        {
+            var service = new ArenaService(player, DateTime.UtcNow, Enumerable.Repeat(nonce++, 24).ToArray());
+            return service.Execute(() => f(service));
+        }
+    }
+    var listed = Call(s => s.Enemies()).List2.Select(r => (ulong)r.User.User.Usn).ToHashSet();
+    if (!listed.SetEquals(rivals.Select(r => r.ID))) throw new Exception($"Arena lists {listed.Count} rivals");
+    foreach (var rival in rivals)
+    {
+        var start = Call(s => s.Start(new ReqArenaStart { EnemyUsn = (long)rival.ID }));
+        NetAntiCheatCharacter Reported(User u, long csn, int slot)
+        {
+            var c = u.GetCharacterBySerialNumber(csn)!;
+            return new NetAntiCheatCharacter { Csn = csn, Tid = c.Tid, Slot = slot, CharacterStat = new() { Hp = 1, Attack = 1, Defence = 1 },
+                CharacterSpec = new() { Level = c.Level, Combat = 1 } };
+        }
+        var report = new NetAntiCheatArenaBattleData();
+        report.Characters.AddRange(player.UserTeams[4].Teams[0].Slots.Select(s => Reported(player, s.Value, s.Slot)));
+        report.EnemyCharacters.AddRange(start.Enemy.Character.Select(c => Reported(rival, c.Character.Default.Csn, c.Slot)));
+        Call(s => s.Result(new ReqArenaResult { EnemyUsn = (long)rival.ID, TeamNumber = 1, IsWin = true, AntiCheatBattleData = report }));
+    }
+    int complete = Directory.GetFiles(reports, "*.json").Count(f => JObject.Parse(File.ReadAllText(f))["units"]!.Count(u => u["predicted"] != null) == 10);
+    if (complete != 3) throw new Exception($"Only {complete} complete reports");
+    Compare(reports);
+    Console.WriteLine("PASS: three rivals listed and three complete reports saved");
+    return 0;
+}
+
+context.Dispose();
+SqliteConnection.ClearAllPools();
+File.Copy(save, Path.Combine(output, "db.json"));
+Console.WriteLine($"account {Email} / {Password}");
+return 0;
+
+static int Compare(string folder)
+{
+    foreach (string file in Directory.GetFiles(folder, "*.json").Order())
+    {
+        var r = JObject.Parse(File.ReadAllText(file));
+        Console.WriteLine($"{Path.GetFileName(file)} win={r["isWin"]} nonce={r["nonce"]} report={r["hasReport"]}");
+        foreach (var u in r["units"]!)
+        {
+            Console.Write($"  {u["side"],-5} {u["tid"]} slot {u["slot"]}");
+            foreach (string key in new[] { "hp", "attack", "defense", "power" })
+            {
+                double? seen = (double?)u["reported"]?[key], expected = (double?)u["predicted"]?[key];
+                Console.Write(seen is > 0 && expected is > 0 ? $"  {key} {seen:0} / {expected:0.0} ({(expected / seen - 1) * 100:+0.000;-0.000;0.000}%)" : $"  {key} {seen}/{expected}");
+            }
+            Console.WriteLine();
+        }
+    }
+    return 0;
+}
+
+internal enum Collection { None, R, SR, Favorite }
+internal sealed record Spec
+{
+    public int Grade { get; init; }
+    public int Skill { get; init; } = 1;
+    public int Bond { get; init; } = 1;
+    public int Tier { get; init; }
+    public int GearLevel { get; init; }
+    public bool SameMaker { get; init; }
+    public int[]? Lines { get; init; }
+    public int Cube { get; init; }
+    public int CubeLevel { get; init; }
+    public Collection Collection { get; init; }
+    public int CollectionLevel { get; init; }
+}

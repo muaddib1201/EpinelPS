@@ -66,7 +66,10 @@ internal sealed partial class ArenaService
     {
         string key = BattleKey("result", req);
         if (Replay<ResArenaResult>(key) is { } receipt) return receipt;
-        return Remember(key, FinishRookie(req));
+        var battle = Own.Pending;
+        var response = Remember(key, FinishRookie(req));
+        if (battle != null) ArenaCalibration.Record(user, battle, req, now);
+        return response;
     }
     private ResArenaResult FinishRookie(ReqArenaResult req)
     {

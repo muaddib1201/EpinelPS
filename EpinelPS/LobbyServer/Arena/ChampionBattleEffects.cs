@@ -41,12 +41,51 @@ internal sealed partial class ChampionBattle
         }
     }
 
+    // The table's cover target. Before detailed lineups such effects were applied to the character.
+    static bool OnCover(Fighter v, FunctionRecord f) => v.Detailed && f.FunctionType is F.StatHp or F.StatHpHeal &&
+        f.FunctionTarget is FunctionTarget.UserCover or FunctionTarget.TargetCover or FunctionTarget.AllCharacterCover;
+
+    static void CoverHealth(Fighter v, int change, bool heal)
+    {
+        v.MaxCover = Math.Clamp(v.MaxCover + change, 1, 200000000);
+        v.Cover = Math.Min(v.Cover, v.MaxCover);
+        // A destroyed cover does not come back because its maximum rose.
+        if (heal && change > 0 && v.Cover > 0) v.Cover = Math.Min(v.MaxCover, v.Cover + change);
+    }
+
+    static int Amount(Fighter source, Fighter v, FunctionRecord f, int value)
+    {
+        var basis = f.FunctionStandard == FunctionStandardType.User ? source : v;
+        return f.FunctionType switch
+        {
+            F.StatAtk => Percent(basis.Data.Attack, value),
+            F.StatDef => Percent(basis.Data.Defense, value),
+            F.StatHp or F.StatHpHeal => Percent(OnCover(v, f) ? v.BaseCover : basis.Data.Hp, value),
+            F.StatAmmo when f.FunctionValueType == FunctionValueType.Percent => Percent(v.Shot.MaxAmmo, value),
+            F.StatChargeDamage when v.Detailed && f.FunctionValueType == FunctionValueType.Percent =>
+                Percent(v.Shot.FullChargeDamage, value),
+            F.FixStatChargeTime => value + 100000,
+            _ => value == 0 ? 1 : value
+        };
+    }
+
+    void ApplyUpgrade(Fighter u, FunctionRecord f)
+    {
+        int amount = Amount(u, u, f, (int)Math.Clamp(f.FunctionValue, int.MinValue, int.MaxValue));
+        if (OnCover(u, f)) { CoverHealth(u, amount, true); return; }
+        u.Stats[(int)f.FunctionType] += amount;
+        if (f.FunctionType is F.StatHp or F.StatHpHeal) MaxHealth(u, amount, true);
+        // The battle starts with a full, already enlarged magazine.
+        if (f.FunctionType is F.StatAmmoLoad or F.StatAmmo) u.Ammo = Magazine(u);
+    }
+
     void Remove(Fighter u, int group, Effect? expected = null)
     {
         if (!u.Buffs.TryGetValue(group, out var b) || (expected != null && b != expected)) return;
         u.Buffs.Remove(group);
         u.Stats[(int)b.Row.FunctionType] -= b.Amount;
-        if (b.Row.FunctionType is F.StatHp or F.StatHpHeal) MaxHealth(u,-b.Amount,false);
+        if (OnCover(u, b.Row)) CoverHealth(u,-b.Amount,false);
+        else if (b.Row.FunctionType is F.StatHp or F.StatHpHeal) MaxHealth(u,-b.Amount,false);
         if (b.Row.FunctionType == F.Stun && !u.Has(F.Stun)) u.Stun = 0;
         Trigger(u, T.OnFunctionOff, b.Source, group);
     }
@@ -66,22 +105,14 @@ internal sealed partial class ChampionBattle
         int cap = StackCap(f);
         int stacks = Math.Min(cap, setStacks ?? ((old?.Stacks ?? 0) + 1));
         if (stacks <= 0) { Remove(v, id); return; }
-        var basis = f.FunctionStandard == FunctionStandardType.User ? source : v;
-        int amount = f.FunctionType switch
-        {
-            F.StatAtk => Percent(basis.Data.Attack, value),
-            F.StatDef => Percent(basis.Data.Defense, value),
-            F.StatHp or F.StatHpHeal => Percent(basis.Data.Hp, value),
-            F.StatAmmo when f.FunctionValueType == FunctionValueType.Percent => Percent(v.Shot.MaxAmmo, value),
-            F.FixStatChargeTime => value + 100000,
-            _ => value == 0 ? 1 : value
-        };
+        int amount = Amount(source, v, f, value);
         int total = (int)Math.Clamp((long)amount * stacks, -100000000, 100000000);
         var buff = new Effect(source, f, stacks, total);
         if (old != null) v.Stats[(int)old.Row.FunctionType] -= old.Amount;
         v.Buffs[id] = buff;
         v.Stats[(int)f.FunctionType] += total;
-        if (f.FunctionType is F.StatHp or F.StatHpHeal)
+        if (OnCover(v, f)) CoverHealth(v, total-(old?.Amount ?? 0), f.FunctionType == F.StatHpHeal);
+        else if (f.FunctionType is F.StatHp or F.StatHpHeal)
             MaxHealth(v, total-(old?.Amount ?? 0), f.FunctionType == F.StatHpHeal);
         int duration = f.DurationType switch
         {
@@ -164,7 +195,7 @@ internal sealed partial class ChampionBattle
                 break;
             case F.HealCover: case F.CoverResurrection:
                 if (v.Cover > 0 || f.FunctionType == F.CoverResurrection)
-                    v.Cover = Math.Clamp(v.Cover+Percent(v.Data.Hp/2,value),0,v.Data.Hp/2);
+                    v.Cover = Math.Clamp(v.Cover+Percent(v.MaxCover,value),0,v.MaxCover);
                 break;
             case F.Damage: case F.DefIgnoreDamage: case F.ProjectileExplosionDamage: case F.ProjectileDamage:
                 if (v.Side != u.Side)

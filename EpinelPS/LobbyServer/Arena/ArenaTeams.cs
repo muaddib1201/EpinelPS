@@ -114,10 +114,13 @@ internal static class ArenaTeams
         return result;
     }
 
-    internal static NetArenaEnemyData Enemy(User user, bool special)
+    internal static NetArenaEnemyData Enemy(User user, bool special) =>
+        Snapshot(user, user.UserTeams[Type(special, false)].Teams);
+
+    internal static NetArenaEnemyData Snapshot(User user, IEnumerable<NetTeamData> squads)
     {
         var data = new NetArenaEnemyData();
-        var teams = user.UserTeams[Type(special, false)].Teams.OrderBy(t => t.TeamNumber);
+        var teams = squads.OrderBy(t => t.TeamNumber).ToArray();
         var characters = teams.SelectMany(t => t.Slots).Select(s => s.Value).ToHashSet();
         foreach (var team in teams)
         foreach (var slot in team.Slots)

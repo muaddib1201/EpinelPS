@@ -31,7 +31,7 @@ internal sealed partial class ChampionBattle
             var u = units[i];
             if (u.Hp <= 0 || u.Stun > now || u.Cooldown > now) continue;
             if (u.Step != step && u.Step != (int)BurstStep.AllStep) continue;
-            var skill = AtLevel(GameData.Instance.CharacterSkills,u.Row.UltiSkillId,u.Data.Ultimate);
+            var skill = AtLevel(GameData.Instance.CharacterSkills,u.UltimateId,u.Data.Ultimate);
             if (skill == null) continue;
             // Set cooldown before applying the skill. Red Hood's two resets are
             // separate, single-use ChangeCoolTimeUlti functions, not an exemption.
