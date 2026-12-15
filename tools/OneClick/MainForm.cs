@@ -95,7 +95,7 @@ internal sealed partial class MainForm : Form
         try
         {
             if (machine.RunningClient().Length > 0) throw new InvalidOperationException("NIKKE 或启动器正在运行，请先完全退出再操作。");
-            if (mode == Mode.Local) await LocalServer.EnsureRunning(layout, Note);
+            if (mode == Mode.Local) await LocalServer.EnsureRunning(layout, restart: start, Note);
             if (await Task.Run(() => new Switcher(layout, machine, _ => { }).Missing(mode)) is null)
             {
                 if (start) await Task.Run(() => Elevated(() => Program.StartLauncher(layout)));
@@ -146,7 +146,7 @@ internal sealed partial class MainForm : Form
     // ---- status ---------------------------------------------------------------------------
 
     private sealed record Snapshot(Mode? Active, string? MissingLocal, string? MissingOfficial, ServerState Server, string? Target,
-        string? LocalVersion, string? OfficialVersion, Version? LocalLauncher, Version? OfficialLauncher, bool UuInHosts, bool UuRunning);
+        string? LocalVersion, string? OfficialVersion, Version? LocalLauncher, Version? OfficialLauncher, bool UuInHosts, bool UuRunning, string? OtherServer = null);
 
     private Snapshot Inspect()
     {
@@ -157,7 +157,8 @@ internal sealed partial class MainForm : Form
             LocalServer.State(layout.ListenAddress).GetAwaiter().GetResult(), layout.TargetVersion,
             Installation.GameVersion(Dir(Mode.Local)), Installation.GameVersion(Dir(Mode.Official)),
             Installation.LauncherVersion(Dir(Mode.Local)), Installation.LauncherVersion(Dir(Mode.Official)),
-            HostsFile.TouchedByUu(machine.ReadHosts()), Machine.IsRunning("uu"));
+            HostsFile.TouchedByUu(machine.ReadHosts()), Machine.IsRunning("uu"),
+            Path.GetFileName(ServerProcess.OtherFolder(layout.ServerExe)));
     }
 
     private async Task Check()
@@ -179,6 +180,7 @@ internal sealed partial class MainForm : Form
 
         var (serverText, serverKind) = s.Server switch
         {
+            ServerState.Online when s.OtherServer != null => ($"运行中 · 另一份服务端（{s.OtherServer}）", StatusKind.Warning),
             ServerState.Online => ($"运行中 · 支持客户端 {s.Target ?? "未知"}", StatusKind.Good),
             ServerState.Stopped => ("未运行，启动本地服时会自动打开", StatusKind.Neutral),
             _ => ($"{layout.ListenAddress}:443 有程序占用，但不是可用的本地服", StatusKind.Bad)

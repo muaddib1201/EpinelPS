@@ -15,15 +15,37 @@ START = r'''@echo off
 setlocal
 title NIKKE arena calibration server
 cd /d "%~dp0"
-tasklist /FI "IMAGENAME eq EpinelPS.exe" | find /I "EpinelPS.exe" >nul
+set "LOCK=%~dp0..\..\..\.tools\collaboration\state\deployment.lock"
+for %%P in (nikke.exe nikke_launcher.exe) do (
+  tasklist /FI "IMAGENAME eq %%P" | "%SystemRoot%\System32\find.exe" /I "%%P" >nul && (
+    echo Please exit the game and its launcher completely, then run this again.
+    pause
+    exit /b 1
+  )
+)
+tasklist /FI "IMAGENAME eq EpinelPS.exe" | "%SystemRoot%\System32\find.exe" /I "EpinelPS.exe" >nul
 if not errorlevel 1 (
-  echo The normal local server is still running. Close the game and that server window first.
-  pause
-  exit /b 1
+  if exist "%LOCK%" (
+    2>nul (>>"%LOCK%" call ) || (
+      echo A server update is being installed. Run this again when it has finished.
+      pause
+      exit /b 1
+    )
+  )
+  echo Closing the server that is running now...
+  taskkill /F /IM EpinelPS.exe >nul
+  if errorlevel 1 (
+    echo It could not be closed. End EpinelPS.exe in Task Manager, then run this again.
+    pause
+    exit /b 1
+  )
+  ping -n 3 127.0.0.1 >nul
 )
 set "NIKKE_ARENA_CALIBRATION=%~dp0reports"
 echo Calibration server. Separate save, the normal save is not used.
 echo Login: calibration@nikke.local   Password: calib400
+echo Keep this window open while playing. Wait 10 seconds, then start the game with OneClick.
+echo When finished, close this window; OneClick then starts the normal server again.
 EpinelPS.exe --headless
 pause
 '''

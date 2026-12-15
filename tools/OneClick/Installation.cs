@@ -17,6 +17,8 @@ internal sealed class Installation(string root, string hostsPath)
     internal string ServerExe => Path.Combine(ServerDir, "EpinelPS.exe");
     internal string LauncherExe => Path.Combine(Client, "Launcher", "nikke_launcher.exe");
     internal string Backups => Path.Combine(Root, "backup", "oneclick");
+    /// <summary>Held by the deployment tool while it replaces the server.</summary>
+    internal string DeploymentLock => Path.Combine(Root, ".tools", "collaboration", "state", "deployment.lock");
     internal string Logs => Path.Combine(Root, ".tools", "oneclick", "logs");
     /// <summary>Official files of the newest launcher known to accept the local certificate.</summary>
     internal string LauncherSeed => Path.Combine(Root, "backup", "launcher-0.0.6.858-official-files");

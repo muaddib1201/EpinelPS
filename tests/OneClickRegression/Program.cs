@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Nikke.OneClick;
 
@@ -161,6 +162,36 @@ await Test("a version nobody has is refused with both versions named", async () 
     var message = await Fails(() => t.Switch(Mode.Local));
     Is(message.Contains("156.1.1") && message.Contains("154.8.6"), message);
     Is(t.State() == before, "state changed");
+});
+await Test("restart ends only this installation's server", async () =>
+{
+    using var t = new World();
+    var name = "OneClickServer" + Guid.NewGuid().ToString("N")[..8] + ".exe";
+    string Copy(string folder)
+    {
+        var path = Path.Combine(t.Layout.Root, folder, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), path);
+        return path;
+    }
+    static Process Run(string exe) => Process.Start(new ProcessStartInfo(exe, "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+    string mine = Copy("live"), theirs = Copy("calibration-server");
+    Is(ServerProcess.Stop(mine) == 0 && ServerProcess.OtherFolder(mine) == null, "found a server that is not running");
+    using var a = Run(mine);
+    using var b = Run(theirs);
+    try
+    {
+        await Task.Delay(500);
+        Is(!a.HasExited && !b.HasExited, "stand-ins did not stay up");
+        Is(ServerProcess.OtherFolder(mine) == Path.GetDirectoryName(theirs), "other copy not recognized");
+        Is(ServerProcess.Stop(mine) == 1 && a.HasExited, "own server not ended");
+        Is(!b.HasExited, "the other copy was ended");
+    }
+    finally
+    {
+        foreach (var p in new[] { a, b }) if (!p.HasExited) { p.Kill(); p.WaitForExit(); }
+    }
+    Is(ServerProcess.OtherFolder(mine) == null, "still reported after exit");
 });
 return failures == 0 ? 0 : 1;
 

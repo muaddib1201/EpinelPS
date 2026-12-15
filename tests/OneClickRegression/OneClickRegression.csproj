@@ -11,6 +11,6 @@
     <!-- Machine.cs touches the real system and is replaced by a fake here. -->
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../tools/OneClick/Installation.cs;../../tools/OneClick/HostsFile.cs;../../tools/OneClick/ClientFiles.cs;../../tools/OneClick/Switcher.cs;../../tools/OneClick/IMachine.cs" LinkBase="OneClick" />
+    <Compile Include="../../tools/OneClick/Installation.cs;../../tools/OneClick/HostsFile.cs;../../tools/OneClick/ClientFiles.cs;../../tools/OneClick/Switcher.cs;../../tools/OneClick/IMachine.cs;../../tools/OneClick/ServerProcess.cs" LinkBase="OneClick" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 
@@ -29,9 +30,14 @@ internal static class LocalServer
             },
             SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, _, _, _) => true }
         };
-        try { return await Echoes(handler) ? ServerState.Online : ServerState.OtherProgram; }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return connected ? ServerState.OtherProgram : ServerState.Stopped; }
+        try { if (await Echoes(handler)) return ServerState.Online; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { if (!connected) return ServerState.Stopped; }
+        return Taken(address) ? ServerState.OtherProgram : ServerState.Stopped;
     }
+
+    // A program listening on every address (the BD2 server does) also answers here, but does not stop EpinelPS from taking its own address.
+    private static bool Taken(string address) =>
+        IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Contains(new IPEndPoint(IPAddress.Parse(address), 443));
 
     /// <summary>The game's own path: system DNS, port 443, certificate trusted by Windows. Call only after the names resolve locally.</summary>
     internal static async Task CheckRoute()
@@ -52,10 +58,23 @@ internal static class LocalServer
         return response.IsSuccessStatusCode && (await response.Content.ReadAsStringAsync()).Contains($"\"seq\":\"{nonce}\"");
     }
 
-    /// <summary>Starts EpinelPS when it is not running and waits until it answers. Runs unelevated.</summary>
-    internal static async Task EnsureRunning(Installation layout, Action<string> note)
+    /// <summary>
+    /// Starts EpinelPS when it is not running and waits until it answers. Runs unelevated.
+    /// With <paramref name="restart"/>, this installation's server is ended first; one started from another folder is kept.
+    /// </summary>
+    internal static async Task EnsureRunning(Installation layout, bool restart, Action<string> note)
     {
+        using var hold = restart ? HoldDeployments(layout) : null;
         var address = layout.ListenAddress;
+        if (restart)
+        {
+            if (ServerProcess.OtherFolder(layout.ServerExe) is { } other) note($"正在运行的是另一份服务端（{Path.GetFileName(other)}），保留它，不重启。");
+            else
+            {
+                note("正在重启本地服…");
+                await Task.Run(() => ServerProcess.Stop(layout.ServerExe));
+            }
+        }
         var state = await State(address);
         if (state == ServerState.Online) return;
         bool running = Machine.IsRunning("EpinelPS");
@@ -66,7 +85,8 @@ internal static class LocalServer
         {
             if (!File.Exists(layout.ServerExe)) throw new FileNotFoundException("找不到本地服程序：" + layout.ServerExe);
             note("正在启动本地服…");
-            started = Process.Start(new ProcessStartInfo(layout.ServerExe)
+            // Without --headless it first offers the upstream release, and waits for an answer in its minimized window.
+            started = Process.Start(new ProcessStartInfo(layout.ServerExe, "--headless")
             { WorkingDirectory = layout.ServerDir, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized });
         }
         else note("本地服正在启动，等待就绪…");
@@ -82,5 +102,13 @@ internal static class LocalServer
             }
         }
         note("本地服已就绪。");
+    }
+
+    /// <summary>Keeps a server update from starting during a restart, and refuses to restart during an update.</summary>
+    private static FileStream? HoldDeployments(Installation layout)
+    {
+        if (!File.Exists(layout.DeploymentLock)) return null;
+        try { return new FileStream(layout.DeploymentLock, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException e) { throw new InvalidOperationException("本地服正在安装更新，请等更新完成后再启动。", e); }
     }
 }
