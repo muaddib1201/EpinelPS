@@ -652,8 +652,9 @@ await Run("Quiry Blind Rudolph matches 4/4/2/2, honors locked positions and roun
     Check(start.Slots.Count(s => s.Tid == 0) == 3 && start.Slots[0].Rarity == "T7", "preview overwrote current gear");
     var plan = start.Recommendation!;
     var tally = plan.Slots.SelectMany(s => s.Effects).Order().ToArray();
-    Check(plan.Slug == "quiry-blind-rudolph" && tally.SequenceEqual(new[]{7000515,7000515,7000515,7000515,
-        7000715,7000715,7000815,7000815,7001215,7001215}), "wrong Quiry build");
+    Check(plan.Slug == "quiry-blind-rudolph" && tally.Length == 12 &&
+        tally.Count(id => id == 7000515) == 4 && tally.Count(id => id == 7000815) == 4 &&
+        tally.Count(id => id == 7000715) == 2 && tally.Count(id => id == 7001215) == 2, "wrong Quiry build");
     var invalid = plan.Slots.Select(c => c.Slot == 2 ? c with {Level=4} : c).ToArray();
     try { OverloadEditor.Save(user,1001,new(start.Revision,invalid,true)); throw new Exception("altered preview accepted"); }
     catch (BadHttpRequestException e) { Check(e.StatusCode == 409 && View().Revision == start.Revision,"unexpected change"); }
