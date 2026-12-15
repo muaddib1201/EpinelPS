@@ -616,7 +616,7 @@ await Run("combat requires a matching game report after inventory refresh and ex
 
 await Run("all 208 NIKKE Hub builds respect slot and group limits, leave only deliberate gaps and never guess variants", () =>
 {
-    var empty = Enumerable.Range(0,4).Select(i => new GearSlot(i,0,0,false,new int[3],new bool[3],false)).ToArray();
+    var empty = Enumerable.Range(0,4).Select(i => new EpinelPS.Services.GearSlot(i,0,0,false,new int[3],new bool[3],false,"")).ToArray();
     var catalog = OverloadEditor.Effects().ToDictionary(x => x.Id);
     var slugs = new HashSet<string>();
     int incomplete = 0;
