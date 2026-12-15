@@ -332,16 +332,29 @@ static async Task<int> Dump(string pack, string folder)
     }
     // Everything those skills and upgrades set off, followed through connected functions.
     var functions = new JObject();
+    var casts = new JObject();
     var queue = new Queue<int>(result.Descendants().OfType<JProperty>()
         .Where(p => p.Name is "Id" && p.Value.Type == JTokenType.Integer && p.Parent?["FunctionType"] != null || p.Name is "BeforeUseFunctionIdList" or "BeforeHurtFunctionIdList" or "AfterUseFunctionIdList" or "AfterHurtFunctionIdList")
         .SelectMany(p => p.Value is JArray list ? list.Select(v => (int)v) : [(int)p.Value]));
     while (queue.TryDequeue(out int id))
     {
         if (functions.ContainsKey(id.ToString()) || !db.FunctionRecords.TryGetValue(id, out var f)) continue;
+        // Functions can cast further skills, and some skills swap the weapon.
+        if (f.FunctionType == FunctionType.UseCharacterSkillId && db.CharacterSkills.TryGetValue((int)f.FunctionValue, out var cast))
+        {
+            casts[cast.Id.ToString()] = Row(cast);
+            foreach (int next in new[] { cast.BeforeUseFunctionIdList, cast.BeforeHurtFunctionIdList, cast.AfterUseFunctionIdList, cast.AfterHurtFunctionIdList }.SelectMany(l => l))
+                queue.Enqueue(next);
+        }
         functions[id.ToString()] = Row(f);
         foreach (int next in f.ConnectedFunction) queue.Enqueue(next);
     }
     result["functions"] = functions;
+    result["casts"] = casts;
+    // Weapons that a skill swaps in. Their id sits in one of the skill's values.
+    result["swaps"] = new JObject(result.Descendants().OfType<JProperty>().Where(p => p.Name == "SkillValue" && p.Value.Type == JTokenType.Integer)
+        .Select(p => (int)Math.Clamp((long)p.Value, 0, int.MaxValue)).Distinct().Where(id => id > 1000000 && db.CharacterShots.ContainsKey(id))
+        .Select(id => new JProperty(id.ToString(), Row(db.CharacterShots[id]))));
     result["cover"] = Row(CombatBuild.Cover(400));
     result["research"] = Row(db.RecycleResearchStats);
     result["settings"] = Row(db.GameSettings.Where(s => new[] { "Power", "Arena", "Crit", "Damage", "Burst", "Equip", "Core", "Elem", "Range", "Cover", "Def" }.Any(k => s.Key.Contains(k, StringComparison.OrdinalIgnoreCase))).ToDictionary(s => s.Key, s => s.Value.Value));
@@ -380,6 +393,9 @@ static async Task<int> Replay(string pack, string folder)
             var tallies = new ChampionBattle.CupTally[10];
             var fight = ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, enemy, tallies);
             if (fight.RedWon) wins++;
+            if (i == 0 && Environment.GetEnvironmentVariable("ARENA_TRACE") is { Length: > 0 } trace && file.Contains(trace))
+                foreach (var e in fight.Events)
+                    Console.WriteLine($"@{e.Ms / 1000d,7:0.000} {e.Kind,-12} {e.Source}:{fight.Units[e.Source].Tid} > {e.Target}:{fight.Units[e.Target].Tid} {e.Amount}");
             if (fight.Events.Any(e => e.Kind == CupAction.Burst)) bursts++;
             durations.Add(fight.Duration);
             for (int side = 0; side < 2; side++)

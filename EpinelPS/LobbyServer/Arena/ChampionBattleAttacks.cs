@@ -13,10 +13,15 @@ internal sealed partial class ChampionBattle
     static int Magazine(Fighter u) => Math.Clamp(u.Shot.MaxAmmo + u.Stat(F.StatAmmo) +
         (u.Detailed ? Percent(u.Shot.MaxAmmo, u.Stat(F.StatAmmoLoad)) : 0), 1, 9999);
 
+    // Machine guns spin up. Two client fights put the 262nd hit at 10.3 s and the 283rd at 11.0 s, which fits a
+    // magazine that starts one step above the table rate.
+    static int StartRate(Fighter u) => Math.Max(60,u.Shot.RateOfFire) +
+        (u.Detailed && u.Shot.WeaponType == W.MG ? u.Shot.RateOfFireChangePershot : 0);
+
     int Interval(Fighter u, bool first)
     {
         int rate = u.ChangedRate > 0 ? u.ChangedRate : u.Rpm;
-        if (first && u.Shot.WeaponType == W.MG) rate = Math.Max(rate, 600);
+        if (first && !u.Detailed && u.Shot.WeaponType == W.MG) rate = Math.Max(rate, 600);
         rate += Percent(rate, u.Stat(F.StatRateOfFire));
         int interval = 60000 / Math.Clamp(rate, 60, 4200);
         if (u.Shot.ChargeTime > 0)
@@ -28,12 +33,13 @@ internal sealed partial class ChampionBattle
                 charge = fixedCharge < 0 ? -fixedCharge : u.LockOn != null ? charge+fixedCharge : fixedCharge;
             }
             charge += Percent(charge, u.Stat(F.StatChargeTime));
-            interval = Math.Max(50, charge * 10) + (first ? 200 : 100);
+            // Detailed: raising the weapon takes as long as before any other shot, then one frame to fire.
+            interval = Math.Max(50, charge * 10) + (u.Detailed ? u.Shot.SpotFirstDelay * 10 + 1000 / 60 : first ? 200 : 100);
         }
-        // The client fires on the first frame after the interval: 720 rounds per minute come out as one
-        // shot every six frames. Measured for assault rifles and shotguns only.
-        else if (u.Detailed && u.Shot.WeaponType is W.AR or W.SG)
-            interval = (3600 / Math.Clamp(rate, 60, 4200) + 1) * 1000 / 60;
+        // The client counts whole frames and fires on the next one: 720 rounds per minute come out as one shot
+        // every six frames, 1440 as every four and 4200 as every two.
+        else if (u.Detailed)
+            interval = ((3600 + Math.Clamp(rate, 60, 4200) - 1) / Math.Clamp(rate, 60, 4200) + 1) * 1000 / 60;
         return interval;
     }
 
@@ -43,7 +49,7 @@ internal sealed partial class ChampionBattle
     {
         var t = teams[u.Side];
         if (t.Step != 0 || hits <= 0) return;
-        int gain = u.BaseShot.BurstEnergyPershot * hits;
+        int gain = (u.Detailed ? u.Shot : u.BaseShot).BurstEnergyPershot * hits;
         if (t.Cycles == 0) gain += Percent(gain, u.Stat(F.FirstBurstGaugeSpeedUp));
         int before = t.Energy;
         t.Energy = Math.Clamp(t.Energy + gain,0,Gauge);
@@ -63,6 +69,10 @@ internal sealed partial class ChampionBattle
             foreach (var effect in u.Buffs.Values)
                 if (effect.Row.FunctionType == F.Taunt && effect.Source.Hp > 0 && effect.Source.Side != u.Side)
                     return effect.Source;
+        // A weapon that a skill swapped in aims by that skill's rule and stays on its target until it falls.
+        // Skills that aim near the current target have no order of their own.
+        if (u.Swap is { } swap && (swap.PreferTargetArena != P.None ? swap.PreferTargetArena : swap.PreferTarget) is not (P.None or P.NearAim))
+            return u.Focus is { Hp: > 0 } ? u.Focus : u.Focus = Select(u,swap,units[(1-u.Side)*5],1).FirstOrDefault();
         Fighter? best = null, hidden = null;
         for (int i = 0; i < 5; i++)
         {
@@ -75,6 +85,8 @@ internal sealed partial class ChampionBattle
         return best ?? hidden;
     }
 
+    bool Hidden(Fighter v) => v.HiddenFrom <= now && v.HiddenUntil > now && (now - v.HiddenFrom) % v.HideEvery < v.HideFor;
+
     void Fire(Fighter u)
     {
         u.Next = now + 100;
@@ -83,6 +95,12 @@ internal sealed partial class ChampionBattle
             u.ReloadUntil = 0;
             u.Ammo = Magazine(u);
             Trigger(u,T.OnEndReload);
+            // Charging starts only now, with whatever speeds it up by this time.
+            if (u.Detailed && u.Shot.ChargeTime > 0)
+            {
+                u.Next = now + Interval(u,false);
+                return;
+            }
         }
         if (Target(u) is not { } v) return;
         var s = u.Shot;
@@ -97,8 +115,10 @@ internal sealed partial class ChampionBattle
         }
         u.Shots++;
         u.Tally.Shots++;
-        u.Ammo = Math.Max(0,u.Ammo-1);
+        if (!u.Detailed || !u.Has(F.Uncoverable)) u.Ammo = Math.Max(0,u.Ammo-1);
         int pellets = Math.Clamp(s.ShotCount + u.Stat(F.StatShotCount),1,30);
+        // Twin guns list the damage of one barrel and fire both. The burst energy in the table is for the pair.
+        int barrels = u.Detailed ? Math.Max(1,s.MuzzleCount) : 1;
         double ratio = (u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d;
         if (charged)
         {
@@ -126,14 +146,18 @@ internal sealed partial class ChampionBattle
             contacts += pellets;
             if (u.Detailed)
             {
+                // An explosion reaches the cover and the barrier as well as the unit, standing or not.
+                bool blast = s.WeaponType == W.RL;
+                if (blast && x.Shield > 0) contacts++;
+                if (x.Cover > 0 && (blast || pierce && Hidden(x))) contacts++;
                 // Every pellet rolls its own critical hit. Critical and range bonuses add up.
                 double range = s.WeaponType == W.SG ? .3 : 0;
-                for (int p = 0; p < pellets && x.Hp > 0 && u.Hp > 0; p++)
+                for (int p = 0; p < pellets * barrels && x.Hp > 0 && u.Hp > 0; p++)
                 {
                     bool critPellet = Critical();
                     crit |= critPellet;
                     Hit(u,x,ratio/pellets,critPellet ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),
-                        1,range+(critPellet ? critical-1 : 0),radius > 0 || pierce);
+                        1,range+(critPellet ? critical-1 : 0),blast || pierce,blast:blast);
                 }
                 continue;
             }
@@ -151,9 +175,9 @@ internal sealed partial class ChampionBattle
         Trigger(u,T.OnUseAmmo,v);
         TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
         Trigger(u,T.OnShotRatio,v);
-        Trigger(u,T.OnHitNum,v,count:pellets);
+        Trigger(u,T.OnHitNum,v,count:pellets * barrels);
         if (crit) Trigger(u,T.OnCriticalHitNum,v);
-        if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets);
+        if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets * barrels);
         if (charged)
         {
             Trigger(u,T.OnFullChargeHit,v);
@@ -173,12 +197,17 @@ internal sealed partial class ChampionBattle
             if (u.Detailed)
             {
                 // Ducking down and standing up again are part of every reload. A unit stays exposed until it is down.
-                u.ReloadUntil += (u.Shot.SpotFirstDelay + u.Shot.SpotLastDelay)*10;
+                // Shotguns that load a third of the magazine at a time duck three times and come up briefly in between.
+                int magazine = Magazine(u), rounds = Math.Max(1,(int)Math.Round(magazine * u.Shot.ReloadBullet / 10000d));
+                int cycles = Math.Max(1,(magazine + rounds - 1) / rounds);
+                u.HideEvery = reload + u.Shot.SpotLastDelay*10 + 1000 / 60;
+                u.HideFor = cycles == 1 ? u.HideEvery : reload;
+                u.ReloadUntil = now + cycles * u.HideEvery + u.Shot.SpotFirstDelay*10;
                 u.HiddenFrom = now + u.Shot.SpotLastDelay*10;
                 u.HiddenUntil = u.ReloadUntil;
             }
-            u.Next = u.ReloadUntil + (charged ? Interval(u,false) : 0);
-            u.Rpm = Math.Max(60,u.Shot.RateOfFire);
+            u.Next = u.ReloadUntil + (charged && !u.Detailed ? Interval(u,false) : 0);
+            u.Rpm = StartRate(u);
             Log(CupAction.Reload,u,u,reload);
         }
         else
@@ -219,8 +248,9 @@ internal sealed partial class ChampionBattle
         Trigger(v,T.OnCoverHurtRatio,u);
     }
 
+    // lasting: reaches the unit itself even while it is down behind its cover. blast: hits both, always.
     // bonus: critical and range bonuses, which add to the full burst bonus instead of multiplying with it.
-    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false)
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false)
     {
         if (u.Detailed && v.Hp > 0 && ratio > 0)
         {
@@ -230,7 +260,7 @@ internal sealed partial class ChampionBattle
                 u.Tally.Hits++;
                 if (kind == CupAction.Critical) u.Tally.Crits++;
             }
-            if (v.HiddenFrom <= now && v.HiddenUntil > now && v.Cover > 0 && !lasting)
+            if ((blast || Hidden(v)) && v.Cover > 0 && !lasting)
             {
                 double full = teams[u.Side].Step == 4 ? .5 + u.Stat(F.FullBurstDamage)/10000d : 0;
                 double scale = 1 + bonus + full;
@@ -242,7 +272,15 @@ internal sealed partial class ChampionBattle
         if (v.Hp == 0 || ratio <= 0 || v.Has(F.ImmuneDamage) || v.Has(F.ImmuneDamageMainHP)) return;
         bool normal = kind is CupAction.Hit or CupAction.Critical;
         int atk = Attack(u);
-        double damage = Math.Max(1, atk - (ignore ? 0 : Defense(v))) * ratio;
+        // A barrier has no defense of its own and swallows the whole hit that breaks it.
+        bool barrier = u.Detailed && v.Shield > 0;
+        if (barrier && blast)
+        {
+            Hit(u,v,ratio,kind,ignore,hits,bonus,lasting:true);
+            barrier = false;
+        }
+        bool absorbs = v.Shield > 0 && (!u.Detailed || barrier);
+        double damage = Math.Max(1, atk - (ignore || barrier ? 0 : Defense(v))) * ratio;
         // Finished seasons are replayed from their seeds, so the older expression stays bit for bit.
         bool burst = teams[u.Side].Step == 4;
         if (u.Detailed) damage *= 1 + bonus + (burst ? .5 + u.Stat(F.FullBurstDamage)/10000d : 0);
@@ -265,7 +303,7 @@ internal sealed partial class ChampionBattle
             v.Decoy = Math.Max(0,v.Decoy-amount);
             return;
         }
-        if (v.Shield > 0)
+        if (absorbs)
         {
             int absorb = Math.Min(v.Shield, Math.Max(0,amount+Percent(amount,u.Stat(F.BarrierDamage))));
             amount -= absorb;
@@ -278,7 +316,7 @@ internal sealed partial class ChampionBattle
                 if (ally.Shield == 0) Trigger(ally,T.OnBrokenBarrier,u);
             }
         }
-        if (amount <= 0) return;
+        if (amount <= 0 || barrier) return;
         if (v.Has(F.DamageShare))
         {
             var link = v.Buffs.Values.First(b=>b.Row.FunctionType == F.DamageShare);

@@ -37,7 +37,9 @@ internal sealed partial class ChampionBattle
             // separate, single-use ChangeCoolTimeUlti functions, not an exemption.
             u.BurstCount++;
             u.Cooldown = now + Math.Max(100,skill.SkillCooltime * 10);
-            team.NextBurst = now + Math.Max(100,u.Row.BurstApplyDelay * 10);
+            // The delay is in seconds: four client fights reached the second and third stage one and two seconds later.
+            team.NextBurst = now + (u.Detailed ? u.Row.BurstApplyDelay * 1000 : Math.Max(100,u.Row.BurstApplyDelay * 10));
+            if (u.Detailed) Later(team.NextBurst - now,() => TryBurst(side));
             Log(CupAction.Burst,u,u,step);
             Trigger(u,T.OnUseBurstSkill);
             Trigger(u,T.OnBurstSkillUseNum);
@@ -116,6 +118,10 @@ internal sealed partial class ChampionBattle
         return candidates.OrderBy(Priority).ThenBy(Value).Take(Math.Clamp(count,1,5)).ToArray();
     }
 
+    // Skills reach units behind their cover and can be critical hits, and so can the damage effects of passives.
+    double SkillCritical(Fighter u) => u.Detailed && Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical)
+        ? Math.Max(0,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d - 1) : 0;
+
     void Cast(Fighter u, CharacterSkillRecord skill, Fighter? focus = null, bool burst = false)
     {
         int V(int i) => (int)Math.Clamp(skill.SkillValueData.ElementAtOrDefault(i)?.SkillValue ?? 0,0,int.MaxValue);
@@ -133,6 +139,7 @@ internal sealed partial class ChampionBattle
         }
         int count = type switch
         {
+            K.InstantCircle when u.Detailed => V(1),
             K.InstantAll or K.InstantAllParts or K.InstantCircle or K.InstantCircleSeparate or K.InstantArea => 5,
             K.SetBuff or K.InstantNumber => V(1),
             K.InstallBarrier => V(2),
@@ -154,7 +161,7 @@ internal sealed partial class ChampionBattle
             Effects(skill.BeforeHurtFunctionIdList,v);
             if (v.Side != u.Side)
             {
-                Hit(u,v,multiplier,CupAction.Skill,ignore);
+                Hit(u,v,multiplier,CupAction.Skill,ignore,bonus:SkillCritical(u),lasting:true);
                 Charge(u,1);
             }
             Effects(skill.AfterHurtFunctionIdList,v);
@@ -182,8 +189,10 @@ internal sealed partial class ChampionBattle
                 break;
             case K.InstallBarrier:
                 // Shared barrier rows use a single pool. Personal shields have one pool per recipient.
-                bool partyBarrier = V(2) == 1 && V(3) == 100;
+                // Detailed: one target means the caster alone, as the client's barrier totals show.
+                bool partyBarrier = !u.Detailed && V(2) == 1 && V(3) == 100;
                 int sharedId = ++barrierId;
+                if (u.Detailed && V(2) == 1) targets = [u];
                 if (partyBarrier) targets = units.Where(x=>x.Side==u.Side && x.Hp>0).ToArray();
                 foreach (var v in targets)
                 {
@@ -213,6 +222,8 @@ internal sealed partial class ChampionBattle
                     u.Rpm = Math.Max(60,u.ChangedRate);
                     u.ReloadUntil = 0;
                     u.Ammo = Magazine(u);
+                    u.Swap = u.Detailed ? skill : null;
+                    u.Focus = null;
                     u.ShotsLeft = skill.DurationType == DurationType.Shots ? skill.DurationValue : 0;
                     int serial = ++u.ChangeId;
                     Log(CupAction.WeaponChange,u,u,shotId);
@@ -276,7 +287,7 @@ internal sealed partial class ChampionBattle
             void Shoot()
             {
                 if (u.Hp == 0 || victim.Hp == 0) return;
-                Hit(u,victim,ratio,CupAction.Skill);
+                Hit(u,victim,ratio,CupAction.Skill,bonus:SkillCritical(u),lasting:true);
                 Charge(u,1);
             }
             if (i == 0) Shoot();
@@ -302,6 +313,7 @@ internal sealed partial class ChampionBattle
     {
         if (u.ChangeId != serial) return;
         u.Shot = u.BaseShot;
+        u.Swap = null;
         u.Ammo = Math.Max(1,u.OldAmmo);
         u.ChangedDamage = u.ChangedRate = u.ShotsLeft = u.ReloadUntil = 0;
         u.Rpm = Math.Max(60,u.Shot.RateOfFire);

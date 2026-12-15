@@ -117,6 +117,40 @@ internal static class ChampionBuildChecks
         Check(tallies.Any(t => t.CoverHits > 0) && tallies.Sum(t => t.Dealt) >= tallies.Sum(t => t.BodyDamage + t.CoverDamage), "reloading units are shot behind their cover");
         Check(tallies.Take(5).Sum(t => t.Energy) <= 1_000_000 && tallies[0].Energy % 28000 == 0, "burst energy follows the weapon table per hit");
 
+        // The second calibration round: every weapon type, bursts and full bursts. Each squad was fought twice in the client.
+        ChampionLineup Second(params (int Tid, int A, int B, int C)[] squad) => new(0, null, squad.Select((s, i) => new ChampionSlot(1, i + 1, i + 1,
+            s.Tid, 0, 50000, (int)db.CharacterTable[s.Tid].UseBurstSkill) { Training = new(3, s.A, s.B, s.C), Build = new() { Bond = 10 } }).ToList());
+        var own = Second((338004, 8, 8, 8), (319104, 8, 8, 8), (328204, 8, 8, 8), (338104, 8, 8, 7), (583504, 8, 7, 7));
+        // Single hits the client reported, each of which depends on several buffs at once.
+        (string Name, ChampionLineup Rival, bool Won, double Seconds, int[] Hits)[] second =
+        [
+            ("shotguns, taunt and stealth", Second((311204, 8, 8, 7), (301504, 8, 7, 7), (343004, 7, 7, 7), (140204, 7, 7, 7), (586004, 7, 7, 7)),
+                false, 15.2, [638380, 340369]),
+            ("barrier and penetration", Second((360104, 8, 8, 8), (136104, 8, 8, 8), (204304, 8, 8, 8), (320004, 8, 8, 7), (204004, 8, 7, 7)),
+                true, 13.6, [567341, 238765, 353609, 374559]),
+            ("weapon change and damage to all", Second((343204, 7, 7, 7), (218104, 7, 7, 7), (328104, 7, 7, 7), (352204, 7, 7, 7), (357004, 7, 7, 7)),
+                false, 16.8, [386953, 1275737, 345065, 129781]),
+        ];
+        foreach (var (name, rival, won, seconds, hits) in second)
+        {
+            var fights = Enumerable.Range(0, 60).Select(i => ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, rival)).ToArray();
+            double median = fights.Select(f => f.Duration / 1000d).Order().ElementAt(30);
+            var seen = fights.SelectMany(f => f.Events).Select(e => e.Amount).ToHashSet();
+            Check(fights.Count(f => f.RedWon == won) >= 57 && Math.Abs(median - seconds) < 1 && hits.All(seen.Contains),
+                $"client fights with {name} are reproduced ({median:0.0} of {seconds:0.0} s{string.Concat(hits.Where(h => !seen.Contains(h)).Select(h => $", no hit of {h}"))})");
+        }
+
+        // Nobody may hang or break a battle, whatever weapon or skill the next season brings.
+        var everyone = first.Values.Where(c => db.CharacterShots.ContainsKey(c.ShotId)).OrderBy(c => c.Id).ToArray();
+        int longest = 0;
+        for (int i = 0; i < everyone.Length; i++)
+        {
+            var five = Enumerable.Range(0, 5).Select(k => (everyone[(i + k * 37) % everyone.Length].Id, 10, 10, 10)).ToArray();
+            if (five.DistinctBy(x => x.Id).Count() < 5) continue;
+            longest = Math.Max(longest, ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, Second(five), own).Events.Count);
+        }
+        Check(longest is > 0 and < 100_000, $"all {everyone.Length} characters fight without errors (longest log {longest} events)");
+
         var one = new CupBuild { Gear = [new(3111001, 0, 0, [7000815]), new(3211001, 0, 0, null)] };
         var two = new CupBuild { Gear = [new(3111001, 0, 0, [7000815]), new(3211001, 0, 0, [7000815])] };
         Check(Damage(two) > Damage(one), "the same line on two pieces counts twice");

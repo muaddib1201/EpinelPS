@@ -17,7 +17,16 @@ rookie arena fights run in the client, which reports panel stats and damage tota
 
 Confirmed by the first round (four fights, 2026-12-15): panels and battle power to the last digit, damage formula, additive
 critical and range bonuses, separate shotgun pellets, arena target order, cover while reloading, reload and rifle timing,
-burst energy per hit. Not seen yet: any burst skill or full burst, machine guns, submachine guns and rocket launchers.
+burst energy per hit.
 
-Once the second round confirms bursts and the remaining weapons, set `ChampionBattle.SeasonRules` to `BuildRules` so that new seasons use full upgrades.
+The second round (three squads, two fights each, all five base squads without equipment) added: submachine gun, machine gun,
+rocket launcher and charge timing, explosions that also hit covers and barriers, twin guns, shotguns that load in thirds,
+one second between burst stages, full burst and critical bonuses on skills, personal barriers, and how swapped weapons aim.
+All six results match; simulated fights last 15.0, 14.0 and 17.4 s against 15.2, 13.4-13.7 and 16.8 s in the client.
+
+The rules were derived from these ten fights, so they are no independent proof. Not seen yet: a second burst cycle, fights
+with bursts beyond 17 s, squads with bursts and equipment together, and most individual skills. Set `ARENA_TRACE` to part
+of a report's file name to make `replay` print the first simulated fight event by event.
+
+Once a round with new squads has been predicted correctly, set `ChampionBattle.SeasonRules` to `BuildRules` so that new seasons use full upgrades.
 Seasons already in progress keep the rules they started with.

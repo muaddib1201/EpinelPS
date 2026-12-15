@@ -52,12 +52,13 @@ internal sealed partial class ChampionBattle
         // Full upgrades are known. Older lineups keep the approximations they were seeded with.
         public bool Detailed;
         // Detailed battles only: shots that land while a unit reloads hit its cover.
-        public int HiddenFrom, HiddenUntil;
+        public int HiddenFrom, HiddenUntil, HideEvery = 1, HideFor = 1;
         public CupTally Tally = new();
         public int UltimateId = row.UltiSkillId;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
         public int MarkedUntil, MarkLimit, MarkDamage;
-        public CharacterSkillRecord? LockOn;
+        public CharacterSkillRecord? LockOn, Swap;
+        public Fighter? Focus;
         public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
@@ -206,8 +207,15 @@ internal sealed partial class ChampionBattle
         foreach (var u in units)
         {
             Trigger(u, T.OnSpawnEnemy);
-            Trigger(u, T.OnSpawnTarget);
+            // Full health already satisfies "above x% health".
+            if (u.Detailed && u.Passives.TryGetValue(T.OnHpRatioUp, out var healthy))
+                foreach (var effect in healthy) Apply(u, effect, u);
+            // "When a stage target appears" means a boss. The client never fires it in the arena.
+            if (!u.Detailed) Trigger(u, T.OnSpawnTarget);
+            if (u.Detailed) u.Rpm = StartRate(u);
             u.Next = u.Detailed && u.Shot.ChargeTime == 0 ? u.Shot.SpotFirstDelay * 10 : Math.Max(150, Interval(u, true));
+            // Shots run a tenth of a second ahead of cooldowns and of the reported battle time.
+            if (u.Detailed) u.Next -= 100;
             if (u.Passives.TryGetValue(T.OnCheckTime, out var timers))
                 foreach (var effect in timers) Repeat(u, effect);
         }
@@ -234,7 +242,11 @@ internal sealed partial class ChampionBattle
                             Log(CupAction.ActiveSkill, u, u, active.Slot);
                             Cast(u, active.Skill);
                         }
-                if (u.Hp > 0 && u.Next <= now && teams[1-u.Side].Alive > 0) Fire(u);
+                if (u.Hp > 0 && u.Next <= now && teams[1-u.Side].Alive > 0)
+                {
+                    Fire(u);
+                    if (u.Detailed && teams[u.Side].Energy == Gauge && teams[u.Side].Step == 0) TryBurst(u.Side);
+                }
             }
             if (now == pulse)
             {

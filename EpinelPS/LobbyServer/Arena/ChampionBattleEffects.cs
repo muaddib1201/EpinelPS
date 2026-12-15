@@ -201,7 +201,8 @@ internal sealed partial class ChampionBattle
                 if (v.Side != u.Side)
                 {
                     bool counter = f.TimingTriggerType is T.OnHurtCount or T.OnHurtRatio;
-                    Hit(u,v,value / 10000d, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage);
+                    Hit(u,v,value / 10000d, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage,
+                        bonus: SkillCritical(u), lasting: f.FunctionTarget != FunctionTarget.Target || f.TimingTriggerType == T.None);
                     Charge(u,1);
                 }
                 break;
