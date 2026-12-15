@@ -12,15 +12,19 @@ using Google.Protobuf;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Newtonsoft.Json.Linq;
+using Paseto;
+using Paseto.Builder;
 
 // Builds the save for a separate calibration server and reads the reports it collects.
 //   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
+//   probe   <server folder> <https address>     opens the lobby and arena as the test player, plays nothing
 if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
+if (args.Length == 3 && args[0] == "probe") return await Probe(args[1], args[2]);
 if (args.Length != 3 || args[0] is not ("prepare" or "verify"))
 {
-    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | compare <report folder>");
+    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | compare <report folder> | probe <server folder> <https address>");
     return 2;
 }
 
@@ -233,6 +237,38 @@ SqliteConnection.ClearAllPools();
 File.Copy(save, Path.Combine(output, "db.json"));
 Console.WriteLine($"account {Email} / {Password}");
 return 0;
+
+static async Task<int> Probe(string folder, string address)
+{
+    var state = JObject.Parse(File.ReadAllText(Path.Combine(folder, "db.json")));
+    ulong id = (ulong)state["Users"]![0]!["ID"]!;
+    string token = new PasetoBuilder().Use(ProtocolVersion.V4, Purpose.Local)
+        .WithKey(Convert.FromBase64String((string)state["LauncherTokenKey"]!), Encryption.SymmetricKey)
+        .AddClaim("userId", id).Expiration(DateTime.UtcNow.AddMinutes(5)).Encode();
+    using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
+    using var http = new HttpClient(handler) { BaseAddress = new Uri(address + "/v1/") };
+    int failed = 0;
+    async Task<T> Read<T>(string route, IMessage request) where T : IMessage<T>, new()
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, route) { Content = new ByteArrayContent(request.ToByteArray()) };
+        message.Headers.Authorization = new("Bearer", token);
+        message.Content.Headers.ContentType = new("application/octet-stream+protobuf");
+        using var response = await http.SendAsync(message);
+        byte[] body = await response.Content.ReadAsByteArrayAsync();
+        Console.WriteLine($"{(response.IsSuccessStatusCode ? "PASS" : "FAIL")}: {route} {(int)response.StatusCode}, {body.Length} bytes");
+        if (response.IsSuccessStatusCode) return new MessageParser<T>(() => new T()).ParseFrom(body);
+        failed++;
+        return new T();
+    }
+    await Read<ResEnterLobbyServer>("enterlobbyserver", new ReqEnterLobbyServer());
+    await Read<ResGetUserData>("User/Get", new ReqGetUserData());
+    await Read<ResGetInventoryData>("inventory/get", new ReqGetInventoryData());
+    var arena = await Read<ResGetArena>("arena/get", new ReqGetArena());
+    var rivals = await Read<ResGetArenaEnemyList>("arena/getenemylist", new ReqGetArenaEnemyList());
+    foreach (var r in rivals.List2) Console.WriteLine($"rival {r.User.User.Nickname} team {r.Team.Slots.Count} levels {string.Join(",", r.Team.Slots.Select(s => s.Lv).Distinct())}");
+    if (arena.IsBan || rivals.List2.Count != 3) { Console.WriteLine("FAIL: arena closed or rivals missing"); failed++; }
+    return failed == 0 ? 0 : 1;
+}
 
 static int Compare(string folder)
 {

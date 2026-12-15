@@ -3,7 +3,7 @@
 The live folder is only read, and only the files listed below are taken from it. Its saves
 (db.json, epinelps.db*) are never copied or opened.
 """
-import argparse, shutil, subprocess, sys
+import argparse, json, shutil, subprocess, sys
 from pathlib import Path
 
 FILES = ['appsettings.json', 'gamecommon.json', 'gameconfig.json', 'gameversion.json', 'log4net.config',
@@ -46,11 +46,13 @@ def main():
             shutil.copy2(live / name, out / name)
     for name in FOLDERS:
         shutil.copytree(live / name, out / name, dirs_exist_ok=True)
-    packs = list((out / 'cache').rglob('StaticData.pack'))
-    if len(packs) != 1:
-        sys.exit(f'Expected one StaticData.pack, found {len(packs)}')
+    # Several client versions may stay cached; use the pack this gameconfig points at.
+    url = json.loads((out / 'gameconfig.json').read_text(encoding='utf-8-sig'))['StaticDataMpk']['Url']
+    pack = out / 'cache' / url.split('://', 1)[-1].split('/', 1)[-1]
+    if not pack.is_file():
+        sys.exit(f'Missing static data pack {pack}')
     with (out / 'setup.log').open('w', encoding='utf-8') as log:
-        subprocess.run([str(a.tool.resolve()), 'prepare', str(packs[0]), str(out)], check=True, stdout=log, stderr=subprocess.STDOUT)
+        subprocess.run([str(a.tool.resolve()), 'prepare', str(pack), str(out)], check=True, stdout=log, stderr=subprocess.STDOUT)
     (out / 'start-calibration.cmd').write_text(START, encoding='ascii', newline='\r\n')
     for name in ('db.json', 'epinelps.db', 'EpinelPS.exe', 'site.pfx'):
         if not (out / name).is_file():
