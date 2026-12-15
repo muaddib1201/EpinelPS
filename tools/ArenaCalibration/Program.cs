@@ -17,21 +17,25 @@ using Paseto.Builder;
 
 // Builds the save for a separate calibration server and reads the reports it collects.
 //   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
+//   prepare2, verify2                           same with the second-round squads: full bursts and all six weapon types
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
 //   dump    <StaticData.pack> <report folder>   writes the settings behind the reported units to static.json
 //   replay  <StaticData.pack> <report folder>   simulates each reported fight many times next to the client's numbers
+//   plan    <StaticData.pack> <seed>            searches second-round squads that reach full burst and cover many rules
 //   probe   <server folder> <https address>     opens the lobby and arena as the test player, plays nothing
 if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
 if (args.Length == 3 && args[0] == "probe") return await Probe(args[1], args[2]);
 if (args.Length == 3 && args[0] == "dump") return await Dump(args[1], args[2]);
+if (args.Length == 3 && args[0] == "plan") return await Plan(args[1], int.Parse(args[2]));
 if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
-if (args.Length != 3 || args[0] is not ("prepare" or "verify"))
+if (args.Length != 3 || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2"))
 {
-    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | compare <report folder> | probe <server folder> <https address>");
+    Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
     return 2;
 }
 
+bool second = args[0].EndsWith('2');
 const string Email = "calibration@nikke.local", Password = "calib400";
 string output = Path.GetFullPath(args[2]);
 Directory.CreateDirectory(output);
@@ -58,6 +62,10 @@ CharacterRecord Find(string what, Func<CharacterRecord, bool> match, List<Charac
 }
 bool HasFavorite(CharacterRecord c) => db.FavoriteItemTable.Values.Any(f => f.NameCode == c.NameCode);
 var cast = new List<CharacterRecord>();
+// Found with the plan command, seed 9. Both sides reached full burst in all 200 simulated fights of each pairing.
+int[] secondOwn = [338001, 319101, 328201, 338101, 583501];
+int[][] secondRivals = [[311201, 301501, 343001, 140201, 586001], [360101, 136101, 204301, 320001, 204001], [343201, 218101, 328101, 352201, 357001]];
+List<CharacterRecord> Rows(int[] ids) => ids.Select(id => db.CharacterTable[id]).ToList();
 // One squad for everybody: every class, three rarity/manufacturer combinations and a full burst chain.
 Find("burst 1 supporter", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step1 && c.Class == CharacterClassType.Supporter && c.Corporation == CorporationType.TETRA, cast);
 Find("burst 2 defender", c => c.OriginalRare == OriginalRareType.SSR && c.UseBurstSkill == BurstStep.Step2 && c.Class == CharacterClassType.Defender && c.Corporation == CorporationType.ELYSION, cast);
@@ -79,7 +87,7 @@ User NewUser(string email, string nickname, string description)
     return user;
 }
 
-void Upgrade(User user, Spec[] specs, int research)
+void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
 {
     foreach (var stat in db.RecycleResearchStats.Keys)
         if (research > 0) user.ResearchProgress[stat] = new RecycleRoomResearchProgress { Level = research,
@@ -146,16 +154,25 @@ var bare = new Spec();
 var own = new[] { bare with { Grade = 3, Bond = 10, Tier = 9, GearLevel = 3 }, bare with { Grade = 3, Bond = 10, Cube = 1000303, CubeLevel = 5 }, bare with { Grade = 3, Bond = 10, Tier = 9, GearLevel = 3 },
     bare with { Grade = 3, Bond = 10 }, bare with { Grade = 1, Bond = 10, Collection = Collection.SR, CollectionLevel = 3 } };
 
+// The second round measures weapons, skills and bursts, so every unit gets the same plain upgrades.
+var plain = Enumerable.Repeat(bare with { Grade = 3, Bond = 10 }, 5).ToArray();
+if (second)
+{
+    cast = Rows(secondOwn);
+    own = plain;
+    opponents = [("校准丁", "冲锋枪、霰弹枪、火箭筒爆裂", plain, 0), ("校准戊", "狙击、机枪、步枪爆裂", plain, 0), ("校准己", "机枪、霰弹枪、步枪爆裂", plain, 0)];
+}
+
 var player = NewUser(Email, "校准员", "竞技场校准专用");
 AdminCommands.AddAllCharacters(player);
 foreach (var c in player.Characters) c.Level = 400;
-Upgrade(player, own, 20);
+Upgrade(player, cast, own, second ? 0 : 20);
 player.Currency[(CurrencyType)6001] = 50;
 var rivals = new List<User>();
 foreach (var o in opponents)
 {
     var user = NewUser($"rival{rivals.Count + 1}@nikke.local", o.Name, o.Note);
-    Upgrade(user, o.Specs, o.Research);
+    Upgrade(user, second ? Rows(secondRivals[rivals.Count]) : cast, o.Specs, o.Research);
     rivals.Add(user);
 }
 
@@ -168,11 +185,12 @@ long Power(User user)
         return (long)CombatBuild.Stats(db.CharacterTable[c.Tid], 400, new(c.Grade, c.Skill1Lvl, c.Skill2Lvl, c.UltimateLevel), inventory.Freeze(c)).Power;
     });
 }
+int lowest = second ? 7 : 1;
 // A weaker squad gets a stat penalty in the arena. Skill levels do not touch panels, so use them to level the totals.
 void Balance(User user, long goal)
 {
     var units = user.UserTeams[3].Teams[0].Slots.Select(s => user.GetCharacterBySerialNumber(s.Value)!).ToArray();
-    foreach (var c in units) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = 1;
+    foreach (var c in units) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest;
     bool moved = true;
     while (moved && Power(user) < goal)
     {
@@ -191,7 +209,7 @@ void Balance(User user, long goal)
         }
     }
 }
-long target = rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = 1; return Power(u); });
+long target = rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest; return Power(u); });
 foreach (var u in rivals.Append(player)) Balance(u, target);
 foreach (var u in rivals.Append(player))
     Console.WriteLine($"{context.Users.Find(u.ID)!.Nickname}: power {Power(u)} ({(Power(u) - target) * 100.0 / target:+0.00;-0.00}%), skills " +
@@ -199,7 +217,7 @@ foreach (var u in rivals.Append(player))
 Console.WriteLine("squad: " + string.Join(", ", cast.Select(c => $"{LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} ({c.Id})")));
 JsonDb.Save();
 
-if (args[0] == "verify")
+if (args[0].StartsWith("verify"))
 {
     string reports = Path.Combine(output, "reports");
     Environment.SetEnvironmentVariable(ArenaCalibration.Variable, reports);
@@ -374,8 +392,8 @@ static async Task<int> Replay(string pack, string folder)
             }
         }
         durations.Sort();
-        int Left(string key) => battle[key]!.Count(x => (long?)x["hp"]!["endHp"] > 0);
-        Console.WriteLine($"\n{r["utc"]} client: {(int)battle["battleDuration"]! / 1000d:0.0} s, {((bool)r["isWin"]! ? "win" : "loss")}, left {Left("characters")}:{Left("enemyCharacters")}" +
+        int Left(string key) => battle[key]!.Count(x => (long?)x["hp"]?["endHp"] > 0);
+        Console.WriteLine($"\n{r["utc"]} client: {((int?)battle["battleDuration"] ?? 0) / 1000d:0.0} s, {((bool)r["isWin"]! ? "win" : "loss")}, left {Left("characters")}:{Left("enemyCharacters")}" +
             $" | simulated: {durations[runs / 20] / 1000d:0.0}-{durations[runs / 2] / 1000d:0.0}-{durations[runs * 19 / 20] / 1000d:0.0} s, wins {wins * 100d / runs:0}%, left {alive[0].Average():0.0}:{alive[1].Average():0.0}, fights with a burst {bursts * 100d / runs:0}%");
         Console.WriteLine("            shots        dealt (k)          body hits    body dmg (k)       cover hits   cover dmg (k)   energy (k)     [client / simulated mean]");
         for (int u = 0; u < 10; u++)
@@ -389,6 +407,96 @@ static async Task<int> Replay(string pack, string folder)
                 $"{Pair(N("coverHp", "totalDamageReceived") / 1000, sums[u][7] / 1000, 16)}{Pair(N("burstEnergy", "burstEnergyCharged") / 1000, sums[u][8] / 1000, 14)}");
         }
     }
+    return 0;
+}
+
+static async Task<int> Plan(string pack, int seed)
+{
+    var db = new GameData(pack);
+    typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, db);
+    await GameDataInitializer.InitializeGameData(new Progress<double>());
+    var random = new Random(seed);
+    var pool = db.CharacterTable.Values.Where(c => c.IsVisible && c.UltiSkillId > 0 && c.GradeCoreId == 1 && c.OriginalRare == OriginalRareType.SSR)
+        .DistinctBy(c => c.NameCode).ToArray();
+    WeaponType Weapon(CharacterRecord c) => db.CharacterShots[c.ShotId].WeaponType;
+    CharacterRecord[] Pick(Func<CharacterRecord, bool> match, int n) => pool.Where(match).OrderBy(_ => random.Next()).Take(n).ToArray();
+    // Snipers shoot the last position and everything else the first, so the burst chain stands in the middle.
+    CharacterRecord[]? Squad()
+    {
+        var one = Pick(c => c.UseBurstSkill == BurstStep.Step1, 1);
+        var two = Pick(c => c.UseBurstSkill == BurstStep.Step2, 2);
+        var three = Pick(c => c.UseBurstSkill == BurstStep.Step3, 2);
+        var squad = new[] { two[0], three[0], one[0], two[1], three[1] };
+        return squad.Select(c => c.NameCode).Distinct().Count() == 5 ? squad : null;
+    }
+    ChampionLineup Line(CharacterRecord[] squad) => new(0, null, squad.Select((c, i) => new ChampionSlot(1, i + 1, i + 1, c.Id, 0, 50000, (int)c.UseBurstSkill)
+        { Training = new(3, 7, 7, 7), Build = new CupBuild { Bond = 10 } }).ToList());
+    (double Bursts, double Seconds) Try(CharacterRecord[] a, CharacterRecord[] b, int runs)
+    {
+        double worst = 99, seconds = 0;
+        for (int i = 0; i < runs; i++)
+        {
+            var f = ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, Line(a), Line(b));
+            worst = Math.Min(worst, new[] { 0, 1 }.Min(side => f.Events.Count(e => e.Kind == CupAction.FullBurst && e.Source / 5 == side)));
+            seconds += f.Duration / 1000d / runs;
+        }
+        return (worst, seconds);
+    }
+    var known = new Dictionary<int, HashSet<string>>();
+    HashSet<string> Covers(CharacterRecord c)
+    {
+        if (known.TryGetValue(c.Id, out var tags)) return tags;
+        tags = [$"weapon {Weapon(c)}", $"weapon {Weapon(c)}"];
+        void Functions(IEnumerable<int> ids) { foreach (int id in ids) if (db.FunctionRecords.TryGetValue(id, out var f)) tags.Add("function " + f.FunctionType); }
+        foreach (int id in new[] { c.Skill1Id, c.Skill2Id, c.UltiSkillId }.Select(x => x + 6))
+        {
+            if (db.CharacterSkills.TryGetValue(id, out var s))
+            {
+                tags.Add("skill " + s.SkillType);
+                Functions(s.BeforeUseFunctionIdList.Concat(s.BeforeHurtFunctionIdList).Concat(s.AfterUseFunctionIdList).Concat(s.AfterHurtFunctionIdList));
+            }
+            if (db.StateEffects.TryGetValue(id, out var e)) Functions(e.Functions.Select(f => f.Function));
+        }
+        return known[c.Id] = tags;
+    }
+    double Value(IEnumerable<CharacterRecord> units)
+    {
+        var all = units.ToArray();
+        return all.SelectMany(Covers).Distinct().Sum(t => t.StartsWith("function") ? 1 : 3) + all.GroupBy(Weapon).Sum(g => Math.Min(g.Count(), 3)) * 2;
+    }
+    var trial = Enumerable.Range(0, 400).Select(_ => (A: Squad(), B: Squad())).Where(p => p.A != null && p.B != null).Select(p => Try(p.A!, p.B!, 3)).ToArray();
+    Console.WriteLine($"random squads: {trial.Count(x => x.Bursts >= 1) * 100 / trial.Length}% reach full burst on both sides, {trial.Count(x => x.Bursts >= 2) * 100 / trial.Length}% twice; " +
+        $"duration {trial.Min(x => x.Seconds):0.0}-{trial.Average(x => x.Seconds):0.0}-{trial.Max(x => x.Seconds):0.0} s");
+    (double Score, CharacterRecord[] Own, List<CharacterRecord[]> Rivals) best = (0, [], []);
+    for (int t = 0; t < 60; t++)
+    {
+        if (Squad() is not { } own || own.Select(Weapon).Distinct().Count() < 4) continue;
+        var rivals = new List<CharacterRecord[]>();
+        for (int tries = 0; tries < 400; tries++)
+        {
+            if (Squad() is not { } rival || rival.Concat(own).GroupBy(c => c.NameCode).Any(g => g.Count() > 1)) continue;
+            if (Try(own, rival, 2) is not { Bursts: >= 1, Seconds: >= 20 } || Try(own, rival, 12).Bursts < 1) continue;
+            rivals.Add(rival);
+            if (rivals.Count == 12) break;
+        }
+        for (int k = 0; k < 200 && rivals.Count >= 3; k++)
+        {
+            var three = rivals.OrderBy(_ => random.Next()).Take(3).ToList();
+            if (three.SelectMany(r => r).Concat(own).Select(c => c.NameCode).Distinct().Count() < 20) continue;
+            double score = Value(three.SelectMany(r => r).Concat(own));
+            if (score > best.Score) best = (score, own, three);
+        }
+    }
+    if (best.Rivals.Count == 0) { Console.WriteLine("no squads found"); return 1; }
+    string Name(CharacterRecord c) => $"{c.Id} {LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} [{c.UseBurstSkill} {Weapon(c)} {c.Class}]";
+    Console.WriteLine($"score {best.Score}\nown: " + string.Join(", ", best.Own.Select(Name)));
+    foreach (var r in best.Rivals)
+    {
+        var (bursts, seconds) = Try(best.Own, r, 200);
+        Console.WriteLine("rival: " + string.Join(", ", r.Select(Name)) + $"  | full bursts per side at least {bursts}, {seconds:0.0} s");
+    }
+    Console.WriteLine("covers " + string.Join(", ", best.Rivals.SelectMany(r => r).Concat(best.Own).SelectMany(Covers).Distinct().Order()));
+    Console.WriteLine("arena order by weapon: " + string.Join(", ", pool.GroupBy(Weapon).Select(g => $"{g.Key}: " + string.Join("/", g.GroupBy(c => db.CharacterShots[c.ShotId].PreferTargetArena).Select(x => $"{x.Key} x{x.Count()}")))));
     return 0;
 }
 
