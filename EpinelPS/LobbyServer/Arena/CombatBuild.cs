@@ -13,8 +13,8 @@ internal sealed record CombatEffects(List<int> StateEffects, Dictionary<int, (Ta
 
 /// <summary>
 /// Freezes the upgrades a character brings to a fixed-level battle and turns them into panel stats.
-/// Values come from the static tables. The order of operations and rounding are not published, so they
-/// are kept in <see cref="Stats"/> only and checked against client battle reports (see ArenaCalibration).
+/// Values come from the static tables. The order of operations and rounding in <see cref="Stats"/> reproduce
+/// all 60 panel values and the battle power of four client battle reports (see ArenaCalibration).
 /// </summary>
 internal static class CombatBuild
 {
@@ -88,9 +88,9 @@ internal static class CombatBuild
         if (enhance != null)
         {
             double ratio = 1 + grade * enhance.GradeRatio / 10000d;
-            hp = hp * ratio + grade * enhance.GradeHp;
-            attack = attack * ratio + grade * enhance.GradeAttack;
-            defense = defense * ratio + grade * enhance.GradeDefence;
+            hp = Floor(hp * ratio) + grade * enhance.GradeHp;
+            attack = Floor(attack * ratio) + grade * enhance.GradeAttack;
+            defense = Floor(defense * ratio) + grade * enhance.GradeDefence;
         }
         // Despite the "Rate" names these are flat values per bond level.
         if (build.Bond > 0 && db.AttractiveLevelTable.Values.FirstOrDefault(a => a.AttractiveLevel == build.Bond) is { } bond)
@@ -115,9 +115,10 @@ internal static class CombatBuild
         Research(RecycleType.Corporation, row.Corporation.ToString(), build.CorporationResearch);
         if (enhance != null)
         {
-            hp *= 1 + core * enhance.CoreHp / 10000d;
-            attack *= 1 + core * enhance.CoreAttack / 10000d;
-            defense *= 1 + core * enhance.CoreDefence / 10000d;
+            double Core(double value, long bonus) => Math.Round(value * core * bonus / 10000d, MidpointRounding.AwayFromZero);
+            hp += Core(hp, enhance.CoreHp);
+            attack += Core(attack, enhance.CoreAttack);
+            defense += Core(defense, enhance.CoreDefence);
         }
 
         void Add(StatType type, double value)
@@ -130,8 +131,12 @@ internal static class CombatBuild
         foreach (var g in build.Gear ?? [])
         {
             if (!db.ItemEquipTable.TryGetValue(g.Tid, out var item)) continue;
-            double bonus = 1 + g.Level * perLevel + (g.Corp != 0 && g.Corp == (int)row.Corporation ? sameMaker : 0);
-            foreach (var stat in item.Stat) Add(stat.StatType, Math.Round(stat.StatValue * bonus, MidpointRounding.AwayFromZero));
+            // The client adds both bonuses as separately rounded amounts. Its level factor is a float,
+            // which decides the halves: three levels of 0.1 are slightly more than 0.3.
+            float levels = (float)perLevel * g.Level;
+            double maker = g.Corp != 0 && g.Corp == (int)row.Corporation ? sameMaker : 0;
+            foreach (var stat in item.Stat)
+                Add(stat.StatType, stat.StatValue + Math.Round((double)stat.StatValue * levels) + Math.Round(Math.Round(stat.StatValue * maker, 6)));
         }
         foreach (var stat in CubeLevel(build)?.HarmonycubeStats ?? []) Add(stat.StatType, stat.StatRate);
         foreach (var stat in Favorite(row, build).Level?.FavoriteitemStatData ?? []) Add(stat.StatType, stat.StatValue);
@@ -139,10 +144,22 @@ internal static class CombatBuild
         double crit = 1 + row.CriticalRatio / 10000d * (row.CriticalDamage / 10000d - 1);
         double skills = Setting("SkillBaseToBattlePower", 1.3) + training.Skill1 * Setting("Skill1ToBattlePower", .01) +
             training.Skill2 * Setting("Skill2ToBattlePower", .01) + training.Ultimate * Setting("BurstSkillToBattlePower", .02);
-        // Whether overload lines and cube skills add further power is unconfirmed; leave them out until measured.
+        // Overload lines, cube skills and collection skills carry their own power value.
+        skills += Effects(row, build).StateEffects.SelectMany(Functions).Sum(f => f.FunctionBattlepower) / 10000d;
         double power = (crit * attack * Setting("AttackToBattlePower", 18) +
             (defense * Setting("DefenseToBattlePower", 100) + hp) * Setting("HpToBattlePower", .7)) * skills / 100;
         return new(hp, attack, defense, (int)Math.Round(power));
+    }
+
+    private static double Floor(double value) => Math.Floor(value + 1e-6);
+
+    internal static IEnumerable<FunctionRecord> Functions(int stateEffect)
+    {
+        var db = GameData.Instance;
+        var state = db.StateEffects[stateEffect];
+        foreach (int id in state.Functions.Select(f => f.Function).Concat(state.UseFunctionIdList)
+                     .Concat(state.HurtFunctionIdList).Where(f => f > 0).Distinct())
+            if (db.FunctionRecords.TryGetValue(id, out var f)) yield return f;
     }
 
     private static ItemHarmonyCubeLevelRecord? CubeLevel(CupBuild build) =>

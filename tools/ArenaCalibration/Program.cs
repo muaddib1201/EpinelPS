@@ -19,12 +19,16 @@ using Paseto.Builder;
 //   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
+//   dump    <StaticData.pack> <report folder>   writes the settings behind the reported units to static.json
+//   replay  <StaticData.pack> <report folder>   simulates each reported fight many times next to the client's numbers
 //   probe   <server folder> <https address>     opens the lobby and arena as the test player, plays nothing
 if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
 if (args.Length == 3 && args[0] == "probe") return await Probe(args[1], args[2]);
+if (args.Length == 3 && args[0] == "dump") return await Dump(args[1], args[2]);
+if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
 if (args.Length != 3 || args[0] is not ("prepare" or "verify"))
 {
-    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | compare <report folder> | probe <server folder> <https address>");
+    Console.Error.WriteLine("usage: prepare|verify <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | compare <report folder> | probe <server folder> <https address>");
     return 2;
 }
 
@@ -268,6 +272,124 @@ static async Task<int> Probe(string folder, string address)
     foreach (var r in rivals.List2) Console.WriteLine($"rival {r.User.User.Nickname} team {r.Team.Slots.Count} levels {string.Join(",", r.Team.Slots.Select(s => s.Lv).Distinct())}");
     if (arena.IsBan || rivals.List2.Count != 3) { Console.WriteLine("FAIL: arena closed or rivals missing"); failed++; }
     return failed == 0 ? 0 : 1;
+}
+
+static async Task<int> Dump(string pack, string folder)
+{
+    var db = new GameData(pack);
+    typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, db);
+    await GameDataInitializer.InitializeGameData(new Progress<double>());
+    var units = Directory.GetFiles(folder, "2*.json").SelectMany(f => JObject.Parse(File.ReadAllText(f))["units"]!).ToArray();
+    JToken Row(object? row) => row == null ? JValue.CreateNull() : JToken.FromObject(row);
+    JToken Effects(int id) => db.StateEffects.TryGetValue(id, out var s)
+        ? new JObject { ["id"] = id, ["functions"] = new JArray(s.Functions.Select(f => f.Function).Concat(s.UseFunctionIdList).Concat(s.HurtFunctionIdList).Where(f => f > 0).Distinct().Select(f => Row(db.FunctionRecords.GetValueOrDefault(f)))) } : Row(null);
+    var result = new JObject();
+    foreach (int tid in units.Select(u => (int)u["tid"]!).Distinct().Order())
+    {
+        var c = db.CharacterTable[tid];
+        var seen = units.Where(u => (int)u["tid"]! == tid).ToArray();
+        var entry = new JObject { ["row"] = Row(c), ["shot"] = Row(db.CharacterShots.GetValueOrDefault(c.ShotId)),
+            ["stats"] = Row(db.characterStatTable.Values.First(s => s.Group == c.StatEnhanceId && s.Level == 400)),
+            ["enhance"] = Row(db.CharacterStatEnhancements.GetValueOrDefault(c.StatEnhanceId)) };
+        var skills = new JObject();
+        foreach (var t in seen.Select(u => u["training"]!))
+            foreach (var (id, level) in new[] { (c.Skill1Id, (int)t["Skill1"]!), (c.Skill2Id, (int)t["Skill2"]!), (c.UltiSkillId, (int)t["Ultimate"]!) })
+            {
+                skills[$"{id}@{level}/state"] = Effects(id + level - 1);
+                skills[$"{id}@{level}/active"] = Row(db.CharacterSkills.GetValueOrDefault(id + level - 1));
+            }
+        entry["skills"] = skills;
+        var builds = new JArray();
+        foreach (var u in seen)
+        {
+            var build = u["build"]!.ToObject<CupBuild>()!;
+            builds.Add(new JObject { ["build"] = u["build"], ["gear"] = new JArray((build.Gear ?? []).Select(g => Row(db.ItemEquipTable.GetValueOrDefault(g.Tid)))),
+                ["effects"] = new JArray(CombatBuild.Effects(c, build).StateEffects.Select(Effects)),
+                ["bond"] = Row(db.AttractiveLevelTable.Values.FirstOrDefault(a => a.AttractiveLevel == build.Bond)),
+                ["cube"] = build.Cube == 0 ? null : Row(db.ItemHarmonyCubeLevelTable.Values.FirstOrDefault(l => l.LevelEnhanceId == db.ItemHarmonyCubeTable[build.Cube].LevelEnhanceId && l.Level == build.CubeLevel)),
+                ["favorite"] = build.Favorite == 0 ? null : Row(db.FavoriteItemLevelTable.Values.FirstOrDefault(l => l.LevelEnhanceId == db.FavoriteItemTable[build.Favorite].LevelEnhanceId && l.Level == build.FavoriteLevel)) });
+        }
+        entry["builds"] = builds;
+        result[tid.ToString()] = entry;
+    }
+    // Everything those skills and upgrades set off, followed through connected functions.
+    var functions = new JObject();
+    var queue = new Queue<int>(result.Descendants().OfType<JProperty>()
+        .Where(p => p.Name is "Id" && p.Value.Type == JTokenType.Integer && p.Parent?["FunctionType"] != null || p.Name is "BeforeUseFunctionIdList" or "BeforeHurtFunctionIdList" or "AfterUseFunctionIdList" or "AfterHurtFunctionIdList")
+        .SelectMany(p => p.Value is JArray list ? list.Select(v => (int)v) : [(int)p.Value]));
+    while (queue.TryDequeue(out int id))
+    {
+        if (functions.ContainsKey(id.ToString()) || !db.FunctionRecords.TryGetValue(id, out var f)) continue;
+        functions[id.ToString()] = Row(f);
+        foreach (int next in f.ConnectedFunction) queue.Enqueue(next);
+    }
+    result["functions"] = functions;
+    result["cover"] = Row(CombatBuild.Cover(400));
+    result["research"] = Row(db.RecycleResearchStats);
+    result["settings"] = Row(db.GameSettings.Where(s => new[] { "Power", "Arena", "Crit", "Damage", "Burst", "Equip", "Core", "Elem", "Range", "Cover", "Def" }.Any(k => s.Key.Contains(k, StringComparison.OrdinalIgnoreCase))).ToDictionary(s => s.Key, s => s.Value.Value));
+    result["penalty"] = Row(db.StageStatIncreases.Values);
+    File.WriteAllText(Path.Combine(folder, "static.json"), result.ToString());
+    Console.WriteLine($"{result.Count} entries");
+    return 0;
+}
+
+static async Task<int> Replay(string pack, string folder)
+{
+    var db = new GameData(pack);
+    typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, db);
+    await GameDataInitializer.InitializeGameData(new Progress<double>());
+    const int runs = 400;
+    foreach (string file in Directory.GetFiles(folder, "2*.json").Order())
+    {
+        var r = JObject.Parse(File.ReadAllText(file));
+        var battle = r["request"]!["antiCheatBattleData"]!;
+        ChampionLineup Line(string side) => new(0, null, r["units"]!.Where(u => (string)u["side"]! == side).Select(u =>
+        {
+            var build = u["build"]!.ToObject<CupBuild>()!;
+            // The client ignored the opponent's harmony cubes, so a faithful replay has to as well.
+            if (side == "enemy") build = build with { Cube = 0, CubeLevel = 0 };
+            var row = db.CharacterTable[(int)u["tid"]!];
+            return new ChampionSlot(1, (int)u["slot"]!, (long)u["csn"]!, row.Id, 0, 50000, (int)row.UseBurstSkill)
+                { Training = u["training"]!.ToObject<CupTraining>(), Build = build };
+        }).ToList());
+        var (own, enemy) = (Line("own"), Line("enemy"));
+        int wins = 0, bursts = 0;
+        var durations = new List<int>();
+        var alive = new[] { new List<int>(), new List<int>() };
+        var sums = Enumerable.Range(0, 10).Select(_ => new double[9]).ToArray();
+        for (int i = 0; i < runs; i++)
+        {
+            var tallies = new ChampionBattle.CupTally[10];
+            var fight = ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, enemy, tallies);
+            if (fight.RedWon) wins++;
+            if (fight.Events.Any(e => e.Kind == CupAction.Burst)) bursts++;
+            durations.Add(fight.Duration);
+            for (int side = 0; side < 2; side++)
+                alive[side].Add(5 - fight.Events.Count(e => e.Kind == CupAction.Down && e.Target / 5 == side) + fight.Events.Count(e => e.Kind == CupAction.Revive && e.Target / 5 == side));
+            for (int u = 0; u < 10; u++)
+            {
+                var t = tallies[u];
+                double[] one = [t.Shots, t.Hits, t.Crits, t.Dealt, t.BodyHits, t.BodyDamage, t.CoverHits, t.CoverDamage, t.Energy];
+                for (int k = 0; k < one.Length; k++) sums[u][k] += one[k] / runs;
+            }
+        }
+        durations.Sort();
+        int Left(string key) => battle[key]!.Count(x => (long?)x["hp"]!["endHp"] > 0);
+        Console.WriteLine($"\n{r["utc"]} client: {(int)battle["battleDuration"]! / 1000d:0.0} s, {((bool)r["isWin"]! ? "win" : "loss")}, left {Left("characters")}:{Left("enemyCharacters")}" +
+            $" | simulated: {durations[runs / 20] / 1000d:0.0}-{durations[runs / 2] / 1000d:0.0}-{durations[runs * 19 / 20] / 1000d:0.0} s, wins {wins * 100d / runs:0}%, left {alive[0].Average():0.0}:{alive[1].Average():0.0}, fights with a burst {bursts * 100d / runs:0}%");
+        Console.WriteLine("            shots        dealt (k)          body hits    body dmg (k)       cover hits   cover dmg (k)   energy (k)     [client / simulated mean]");
+        for (int u = 0; u < 10; u++)
+        {
+            var c = battle[u < 5 ? "characters" : "enemyCharacters"]![u % 5]!;
+            double N(string a, string b) => (double?)c[a]?[b] ?? 0;
+            int pellets = db.CharacterShots[db.CharacterTable[(int)c["tid"]!].ShotId].ShotCount;
+            string Pair(double a, double b, int width) => $"{a:0} / {b:0}".PadRight(width);
+            Console.WriteLine($"{(u < 5 ? "own" : "enemy"),-5} {c["tid"]} {Pair(N("attack", "attackCount") / pellets, sums[u][0], 13)}{Pair(N("attack", "totalDamage") / 1000, sums[u][3] / 1000, 18)}" +
+                $"{Pair(N("hp", "damageCountReceived"), sums[u][4], 13)}{Pair(N("hp", "totalDamageReceived") / 1000, sums[u][5] / 1000, 18)}{Pair(N("coverHp", "damageCountReceived"), sums[u][6], 13)}" +
+                $"{Pair(N("coverHp", "totalDamageReceived") / 1000, sums[u][7] / 1000, 16)}{Pair(N("burstEnergy", "burstEnergyCharged") / 1000, sums[u][8] / 1000, 14)}");
+        }
+    }
+    return 0;
 }
 
 static int Compare(string folder)

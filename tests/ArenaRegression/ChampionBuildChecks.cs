@@ -7,6 +7,8 @@ using Newtonsoft.Json;
 // Upgrades frozen into champion lineups: panel stats, granted skills and their effect in battle.
 internal static class ChampionBuildChecks
 {
+    private const string LegacyFights = "E0E564B3A23D6F5776B0371EB23560CAE5C0ADAFAEFAD243736FB414FA31A78F";
+
     public static void Run(GameData db)
     {
         int failed = 0;
@@ -31,7 +33,7 @@ internal static class ChampionBuildChecks
         Check(Near(Panel(10, new()).Attack, (basic.LevelAttack * 1.06 + 60) * 1.14), "cores multiply on top of limit breaks");
         var t9 = new CupGear(3110901, 5, (int)attacker.Corporation, null);
         Check(Near(Panel(0, new() { Gear = [t9] }).Attack - bare.Attack, Math.Round(3233 * 1.8)) &&
-            Near(Panel(0, new() { Gear = [t9 with { Corp = 0 }] }).Attack - bare.Attack, Math.Round(3233 * 1.5, MidpointRounding.AwayFromZero)),
+            Near(Panel(0, new() { Gear = [t9 with { Corp = 0 }] }).Attack - bare.Attack, 3233 + 1616),
             "gear gains 10% per level and 30% for the same manufacturer");
         Check(Near(Panel(0, new() { Bond = 40 }).Attack - bare.Attack, 2340), "bond adds class values");
         Check(Near(Panel(0, new() { PersonalResearch = 10, ClassResearch = 10, CorporationResearch = 10 }).Hp - bare.Hp, 12000) &&
@@ -50,6 +52,39 @@ internal static class ChampionBuildChecks
         Check(CombatBuild.Effects(attacker, new() { Favorite = 200101, FavoriteLevel = 2 }) is { Replacements.Count: 0, StateEffects.Count: 0 },
             "another character's favorite item gives nothing");
 
+        // Panels and battle power the game client itself reported for the calibration fights of 2026-12-15.
+        (int Tid, CupTraining Training, CupBuild Build, int Hp, int Attack, int Defense, int Power)[] measured =
+        [
+            (321004, new(3, 8, 7, 7), new() { Gear = [new(3130901, 3, 0, null), new(3230901, 3, 0, null), new(3330901, 3, 0, null), new(3430901, 3, 0, null)], Bond = 10, PersonalResearch = 20, ClassResearch = 20, CorporationResearch = 20 }, 2627480, 87045, 15236, 72982),
+            (203004, new(3, 7, 7, 7), new() { Cube = 1000303, CubeLevel = 5, Bond = 10, PersonalResearch = 20, ClassResearch = 20, CorporationResearch = 20 }, 2697460, 65343, 17560, 72054),
+            (217004, new(3, 7, 7, 7), new() { Gear = [new(3110901, 3, 0, null), new(3210901, 3, 0, null), new(3310901, 3, 0, null), new(3410901, 3, 0, null)], Bond = 10, PersonalResearch = 20, ClassResearch = 20, CorporationResearch = 20 }, 2368034, 104342, 16063, 75857),
+            (422004, new(3, 7, 7, 7), new() { Bond = 10, PersonalResearch = 20, ClassResearch = 20, CorporationResearch = 20 }, 2196159, 96700, 14920, 70355),
+            (201002, new(1, 7, 7, 7), new() { Favorite = 100102, FavoriteLevel = 3, Bond = 10, PersonalResearch = 20, ClassResearch = 20, CorporationResearch = 20 }, 1750466, 87887, 13646, 64714),
+            (321001, new(0, 8, 8, 8), new() { Bond = 1 }, 2257963, 75265, 12641, 63534),
+            (203004, new(3, 7, 7, 7), new() { Bond = 1 }, 2641784, 63884, 17150, 67717),
+            (217011, new(10, 7, 7, 7), new() { Bond = 1 }, 2465931, 109209, 16712, 79145),
+            (422011, new(10, 7, 7, 7), new() { Bond = 40 }, 2525952, 111876, 17113, 81068),
+            (201003, new(2, 7, 7, 7), new() { Bond = 20 }, 1647128, 85563, 13013, 58769),
+            (321001, new(0, 8, 8, 8), new() { Gear = [new(3130901, 5, 3, null), new(3230901, 5, 3, null), new(3330901, 5, 3, null), new(3430901, 5, 3, null)], Bond = 1 }, 2522383, 84083, 14400, 71291),
+            (203001, new(0, 8, 8, 8), new() { Gear = [new(3121001, 3, 0, [7000815, 7000515, 7000705]), new(3221001, 3, 0, [7000815, 7000515, 7000705]), new(3321001, 3, 0, [7000815, 7000515, 7000705]), new(3421001, 3, 0, [7000815, 7000515, 7000705])], Bond = 1 }, 2874480, 69689, 18496, 124242),
+            (217001, new(0, 8, 8, 8), new() { Favorite = 201401, FavoriteLevel = 2, Bond = 1 }, 2333967, 100006, 15606, 81517),
+            (422001, new(0, 7, 7, 7), new() { Bond = 1 }, 2032167, 90318, 13548, 65073),
+            (201001, new(0, 7, 7, 7), new() { Gear = [new(3110901, 1, 0, null), new(3210901, 1, 0, null), new(3310901, 1, 0, null), new(3410901, 1, 0, null)], Bond = 1 }, 1703427, 87755, 13164, 60229),
+            (321011, new(10, 1, 1, 1), new() { Gear = [new(3131001, 5, 0, [7000815, 7000515, 7000705]), new(3231001, 5, 0, [7000815, 7000515, 7000705]), new(3331001, 5, 0, [7000815, 7000515, 7000705]), new(3431001, 5, 0, [7000815, 7000515, 7000705])], Bond = 30, PersonalResearch = 60, ClassResearch = 60, CorporationResearch = 60 }, 3277444, 107954, 19338, 137040),
+            (203006, new(5, 1, 1, 1), new() { Bond = 30, PersonalResearch = 60, ClassResearch = 60, CorporationResearch = 60 }, 2869236, 69137, 18772, 62448),
+            (217011, new(10, 1, 1, 1), new() { Gear = [new(3111001, 5, 0, null), new(3211001, 5, 0, null), new(3311001, 5, 0, null), new(3411001, 5, 0, null)], Favorite = 100102, FavoriteLevel = 15, Bond = 30, PersonalResearch = 60, ClassResearch = 60, CorporationResearch = 60 }, 3260735, 138877, 22187, 95808),
+            (422004, new(3, 1, 1, 1), new() { Gear = [new(3110901, 5, 4, null), new(3210901, 5, 4, null), new(3310901, 5, 4, null), new(3410901, 5, 4, null)], Bond = 40, PersonalResearch = 60, ClassResearch = 60, CorporationResearch = 60 }, 2525727, 110218, 17194, 68398),
+            (201003, new(2, 1, 1, 1), new() { Favorite = 100101, FavoriteLevel = 5, Bond = 1, PersonalResearch = 60, ClassResearch = 60, CorporationResearch = 60 }, 1745614, 87652, 13792, 54271),
+        ];
+        int exact = measured.Count(m =>
+        {
+            var s = CombatBuild.Stats(db.CharacterTable[m.Tid], 400, m.Training, m.Build);
+            if ((s.Hp, s.Attack, s.Defense, s.Power) == (m.Hp, m.Attack, m.Defense, m.Power)) return true;
+            Console.WriteLine($"  {m.Tid}: {s} instead of {m.Hp}/{m.Attack}/{m.Defense}/{m.Power}");
+            return false;
+        });
+        Check(exact == measured.Length, $"{exact} of {measured.Length} measured panels match the client exactly");
+
         int[] ids = [80, 111, 12, 101, 271];
         ChampionLineup Line(CupBuild? build, Func<int, CupBuild?>? each = null) => new(0, null, ids.Select((id, i) =>
         {
@@ -66,9 +101,32 @@ internal static class ChampionBuildChecks
             "equipped squads win on either side");
         Check(fight.Pack().SequenceEqual(Fight(armed, plain).Pack()), "detailed battles stay deterministic");
         int Damage(CupBuild b) => Fight(b, plain).Events.First(e => e.Source == 0 && e.Target >= 5 && e.Kind == CupAction.Hit).Amount;
+        // Attack rules read off the same fights. These five use assault rifles, a shotgun and a sniper rifle.
+        ChampionLineup Squad() => new(0, null, new[] { 321004, 203004, 217004, 422004, 201002 }.Select((tid, i) => new ChampionSlot(1, i + 1, i + 1,
+            tid, 0, 50000, (int)db.CharacterTable[tid].UseBurstSkill) { Training = new(3, 7, 7, 7), Build = plain }).ToList());
+        var tallies = new ChampionBattle.CupTally[10];
+        var duel = ChampionBattle.Run([1, 9, 4, 7], 1, 400, Squad(), Squad(), tallies);
+        int FirstTarget(int unit) => duel.Events.First(e => e.Source == unit && e.Target / 5 != unit / 5 && e.Kind is CupAction.Hit or CupAction.Critical).Target;
+        Check(FirstTarget(0) == 9 && FirstTarget(5) == 4 && FirstTarget(1) == 5 && FirstTarget(2) == 5,
+            "sniper rifles aim at the last position, other weapons at the first");
+        var pellets = duel.Events.Where(e => e.Source == 1 && e.Kind is CupAction.Hit or CupAction.Critical).ToArray();
+        Check(pellets.Take(10).All(e => e.Ms == pellets[0].Ms) && pellets.GroupBy(e => e.Ms).Any(g => g.DistinctBy(e => e.Kind).Count() == 2),
+            "every shotgun pellet lands and crits on its own");
+        var shots = duel.Events.Where(e => e.Source == 4 && e.Kind is CupAction.Hit or CupAction.Critical).Select(e => e.Ms).Distinct().Take(3).ToArray();
+        Check(shots[1] - shots[0] == 100 && shots[2] - shots[1] == 100, "720 rounds per minute fire every six frames");
+        Check(tallies.Any(t => t.CoverHits > 0) && tallies.Sum(t => t.Dealt) >= tallies.Sum(t => t.BodyDamage + t.CoverDamage), "reloading units are shot behind their cover");
+        Check(tallies.Take(5).Sum(t => t.Energy) <= 1_000_000 && tallies[0].Energy % 28000 == 0, "burst energy follows the weapon table per hit");
+
         var one = new CupBuild { Gear = [new(3111001, 0, 0, [7000815]), new(3211001, 0, 0, null)] };
         var two = new CupBuild { Gear = [new(3111001, 0, 0, [7000815]), new(3211001, 0, 0, [7000815])] };
         Check(Damage(two) > Damage(one), "the same line on two pieces counts twice");
+
+        // Finished seasons are recomputed from their seeds whenever somebody opens a replay.
+        var legacy = Enumerable.Range(0, 40).SelectMany(i => ChampionBattle.Run([(byte)i, 9, 4, 7], 1 + i % 5, 400,
+            Line(null) with { Slots = [.. Line(null).Slots.Select(s => s with { Round = 1 + i % 5 })] },
+            Line(null) with { Slots = [.. Line(null).Slots.Select(s => s with { Round = 1 + i % 5, Power = 50000 - i * 100 })] }).Pack()).ToArray();
+        string print = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(legacy));
+        Check(print == LegacyFights, "older seasons replay exactly as before");
 
         var slot = JsonConvert.DeserializeObject<ChampionSlot>(JsonConvert.SerializeObject(Line(armed).Slots[0]))!;
         Check(slot.Build is { Bond: 30, Gear.Count: 2 } && slot.Build.Gear[0].Options!.SequenceEqual([7000815, 7000515]), "builds survive saving");

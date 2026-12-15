@@ -51,6 +51,9 @@ internal sealed partial class ChampionBattle
         public int BarrierId, Shield, Cover = data.Hp / 2, BaseCover = data.Hp / 2, MaxCover = data.Hp / 2, CoverDefense, Decoy, DecoyUntil;
         // Full upgrades are known. Older lineups keep the approximations they were seeded with.
         public bool Detailed;
+        // Detailed battles only: shots that land while a unit reloads hit its cover.
+        public int HiddenFrom, HiddenUntil;
+        public CupTally Tally = new();
         public int UltimateId = row.UltiSkillId;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
         public int MarkedUntil, MarkLimit, MarkDamage;
@@ -148,7 +151,17 @@ internal sealed partial class ChampionBattle
         return f;
     }
 
-    public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue)
+    /// <summary>What one unit did, in the terms of the client's battle report.</summary>
+    internal sealed class CupTally
+    {
+        public int Shots, Hits, Crits, BodyHits, CoverHits;
+        public long Dealt, BodyDamage, CoverDamage, Energy;
+    }
+
+    public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>
+        Run(id, round, level, red, blue, null);
+
+    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies)
     {
         uint seed = BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData([.. id, (byte)round, 1]));
         var sim = new ChampionBattle { random = seed };
@@ -173,6 +186,7 @@ internal sealed partial class ChampionBattle
                     : Create(i, squads[side][j], level, db, correction);
             }
         }
+        if (tallies != null) for (int i = 0; i < 10; i++) tallies[i] = sim.units[i].Tally;
         return sim.Fight(round, level, seed);
     }
 
@@ -193,7 +207,7 @@ internal sealed partial class ChampionBattle
         {
             Trigger(u, T.OnSpawnEnemy);
             Trigger(u, T.OnSpawnTarget);
-            u.Next = Math.Max(150, Interval(u, true));
+            u.Next = u.Detailed && u.Shot.ChargeTime == 0 ? u.Shot.SpotFirstDelay * 10 : Math.Max(150, Interval(u, true));
             if (u.Passives.TryGetValue(T.OnCheckTime, out var timers))
                 foreach (var effect in timers) Repeat(u, effect);
         }

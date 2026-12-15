@@ -207,7 +207,7 @@ internal sealed partial class ChampionBattle
                 break;
             case F.DurationDamage:
                 for (int t=1000;t<=Math.Min(Limit,f.DurationValue*10);t+=1000)
-                    Later(t, () => Hit(u,v,value/10000d * (1+u.Stat(F.DurationDamageRatio)/10000d),CupAction.Skill));
+                    Later(t, () => Hit(u,v,value/10000d * (1+u.Stat(F.DurationDamageRatio)/10000d),CupAction.Skill,lasting:true));
                 break;
             case F.BurstGaugeCharge: case F.GainUltiGauge:
                 if (teams[v.Side].Step == 0)

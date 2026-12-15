@@ -38,12 +38,8 @@ internal sealed partial class ChampionBattle
     // can carry the same line; anything conditional goes through the ordinary trigger system.
     static void LoadUpgrade(Fighter u, int id)
     {
-        var db = GameData.Instance;
-        var state = db.StateEffects[id];
-        foreach (int key in state.Functions.Select(x => x.Function).Concat(state.UseFunctionIdList)
-                     .Concat(state.HurtFunctionIdList).Where(x => x > 0).Distinct())
+        foreach (var f in CombatBuild.Functions(id))
         {
-            if (!db.FunctionRecords.TryGetValue(key, out var f)) continue;
             bool constant = f.TimingTriggerType is T.OnStart or T.None && f.StatusTriggerType == S.None &&
                 f.StatusTrigger2Type == S.None && f.DurationType == DurationType.Battles && f.DelayValue == 0 &&
                 f.FunctionTarget is FunctionTarget.Self or FunctionTarget.UserCover && (int)f.FunctionType < u.Stats.Length;

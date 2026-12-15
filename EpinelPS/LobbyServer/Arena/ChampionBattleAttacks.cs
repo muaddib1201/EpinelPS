@@ -30,6 +30,10 @@ internal sealed partial class ChampionBattle
             charge += Percent(charge, u.Stat(F.StatChargeTime));
             interval = Math.Max(50, charge * 10) + (first ? 200 : 100);
         }
+        // The client fires on the first frame after the interval: 720 rounds per minute come out as one
+        // shot every six frames. Measured for assault rifles and shotguns only.
+        else if (u.Detailed && u.Shot.WeaponType is W.AR or W.SG)
+            interval = (3600 / Math.Clamp(rate, 60, 4200) + 1) * 1000 / 60;
         return interval;
     }
 
@@ -41,7 +45,9 @@ internal sealed partial class ChampionBattle
         if (t.Step != 0 || hits <= 0) return;
         int gain = u.BaseShot.BurstEnergyPershot * hits;
         if (t.Cycles == 0) gain += Percent(gain, u.Stat(F.FirstBurstGaugeSpeedUp));
+        int before = t.Energy;
         t.Energy = Math.Clamp(t.Energy + gain,0,Gauge);
+        u.Tally.Energy += t.Energy - before;
     }
 
     Fighter? Target(Fighter u)
@@ -51,6 +57,8 @@ internal sealed partial class ChampionBattle
             W.RL => false, W.SR => u.Side == 0, W.SG => u.Side == 1 || u.Shots == 0,
             _ => u.Shots == 0
         };
+        // The weapon table names its arena order; units without one work from the front.
+        if (u.Detailed) reverse = u.Shot.PreferTargetArena == P.ReverseSlotOrder;
         if (u.Has(F.Taunt))
             foreach (var effect in u.Buffs.Values)
                 if (effect.Row.FunctionType == F.Taunt && effect.Source.Hp > 0 && effect.Source.Side != u.Side)
@@ -88,6 +96,7 @@ internal sealed partial class ChampionBattle
             Trigger(u,T.OnFullChargeShotNum,v);
         }
         u.Shots++;
+        u.Tally.Shots++;
         u.Ammo = Math.Max(0,u.Ammo-1);
         int pellets = Math.Clamp(s.ShotCount + u.Stat(F.StatShotCount),1,30);
         double ratio = (u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d;
@@ -97,8 +106,10 @@ internal sealed partial class ChampionBattle
             ratio *= Math.Max(1,(s.FullChargeDamage + u.Stat(F.StatChargeDamage) +
                 Percent(excess,u.Stat(F.ChargeTimeChangetoDamage))) / 10000d);
         }
-        bool crit = Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical) + u.Stat(F.NormalStatCritical);
-        if (crit) ratio *= Math.Max(1,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d);
+        bool Critical() => Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical) + u.Stat(F.NormalStatCritical);
+        double critical = Math.Max(1,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d);
+        bool crit = !u.Detailed && Critical();
+        if (crit) ratio *= critical;
         bool pierce = s.Penetration > 0 || u.Has(F.StatPenetration);
         int radius = 0;
         if (s.WeaponType == W.RL)
@@ -113,6 +124,19 @@ internal sealed partial class ChampionBattle
             if (i < 0 || i >= 10 || units[i].Side != v.Side || units[i].Hp <= 0 || u.Hp == 0) continue;
             var x = units[i];
             contacts += pellets;
+            if (u.Detailed)
+            {
+                // Every pellet rolls its own critical hit. Critical and range bonuses add up.
+                double range = s.WeaponType == W.SG ? .3 : 0;
+                for (int p = 0; p < pellets && x.Hp > 0 && u.Hp > 0; p++)
+                {
+                    bool critPellet = Critical();
+                    crit |= critPellet;
+                    Hit(u,x,ratio/pellets,critPellet ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),
+                        1,range+(critPellet ? critical-1 : 0),radius > 0 || pierce);
+                }
+                continue;
+            }
             if ((radius > 0 || pierce) && x.Cover > 0)
             {
                 contacts++;
@@ -146,6 +170,13 @@ internal sealed partial class ChampionBattle
         {
             int reload = Math.Max(50,u.Shot.ReloadTime*10 + Percent(u.Shot.ReloadTime*10,u.Stat(F.StatReloadTime)));
             u.ReloadUntil = now+reload;
+            if (u.Detailed)
+            {
+                // Ducking down and standing up again are part of every reload. A unit stays exposed until it is down.
+                u.ReloadUntil += (u.Shot.SpotFirstDelay + u.Shot.SpotLastDelay)*10;
+                u.HiddenFrom = now + u.Shot.SpotLastDelay*10;
+                u.HiddenUntil = u.ReloadUntil;
+            }
             u.Next = u.ReloadUntil + (charged ? Interval(u,false) : 0);
             u.Rpm = Math.Max(60,u.Shot.RateOfFire);
             Log(CupAction.Reload,u,u,reload);
@@ -177,13 +208,45 @@ internal sealed partial class ChampionBattle
         TeamTrigger(v.Side,T.OnTeamHpRatioUnder,v,before);
     }
 
-    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1)
+    void HitCover(Fighter u, Fighter v, double damage)
     {
+        int amount = (int)Math.Clamp(Math.Round(damage,MidpointRounding.AwayFromZero),1,100000000);
+        u.Tally.Dealt += amount;
+        v.Tally.CoverHits++;
+        v.Tally.CoverDamage += Math.Min(amount,v.Cover);
+        v.Cover = Math.Max(0,v.Cover-amount);
+        if (v.Cover == 0) Log(CupAction.CoverBreak,u,v);
+        Trigger(v,T.OnCoverHurtRatio,u);
+    }
+
+    // bonus: critical and range bonuses, which add to the full burst bonus instead of multiplying with it.
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false)
+    {
+        if (u.Detailed && v.Hp > 0 && ratio > 0)
+        {
+            bool shot = kind is CupAction.Hit or CupAction.Critical;
+            if (shot)
+            {
+                u.Tally.Hits++;
+                if (kind == CupAction.Critical) u.Tally.Crits++;
+            }
+            if (v.HiddenFrom <= now && v.HiddenUntil > now && v.Cover > 0 && !lasting)
+            {
+                double full = teams[u.Side].Step == 4 ? .5 + u.Stat(F.FullBurstDamage)/10000d : 0;
+                double scale = 1 + bonus + full;
+                if (shot) scale *= 1+u.Stat(F.NormalDamageRatioChange)/10000d;
+                HitCover(u,v,Math.Max(1,Attack(u)-v.CoverDefense)*ratio*scale);
+                if (!through) return;
+            }
+        }
         if (v.Hp == 0 || ratio <= 0 || v.Has(F.ImmuneDamage) || v.Has(F.ImmuneDamageMainHP)) return;
         bool normal = kind is CupAction.Hit or CupAction.Critical;
         int atk = Attack(u);
         double damage = Math.Max(1, atk - (ignore ? 0 : Defense(v))) * ratio;
-        if (teams[u.Side].Step == 4) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
+        // Finished seasons are replayed from their seeds, so the older expression stays bit for bit.
+        bool burst = teams[u.Side].Step == 4;
+        if (u.Detailed) damage *= 1 + bonus + (burst ? .5 + u.Stat(F.FullBurstDamage)/10000d : 0);
+        else if (burst) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
         if (normal && (u.Has(F.StatPenetration) || u.Shot.Penetration > 0))
             damage *= 1+u.Stat(F.PenetrationDamage)/10000d;
         if (ignore) damage *= 1+u.Stat(F.DefIgnoreDamageRatio)/10000d;
@@ -195,7 +258,8 @@ internal sealed partial class ChampionBattle
             damage *= 1.1 + u.Stat(F.IncElementDmg)/10000d;
         int reduction = v.Stat(F.DamageReduction) + (element == 3 ? v.Stat(F.WindReduction) : 0);
         damage *= Math.Max(0, 1 + (u.Stat(F.AddDamage)-reduction) / 10000d);
-        int amount = (int)Math.Clamp(damage,0,100000000);
+        int amount = (int)Math.Clamp(u.Detailed ? Math.Round(damage,MidpointRounding.AwayFromZero) : damage,0,100000000);
+        u.Tally.Dealt += amount;
         if (v.Decoy > 0 && normal)
         {
             v.Decoy = Math.Max(0,v.Decoy-amount);
@@ -237,6 +301,8 @@ internal sealed partial class ChampionBattle
         amount = Math.Min(amount, v.Hp - (v.Has(F.Immortal) ? 1 : 0));
         if (amount <= 0) return;
         v.Hp -= amount;
+        v.Tally.BodyHits++;
+        v.Tally.BodyDamage += amount;
         Log(kind,u,v,amount);
         if (v.Marker != null && v.MarkedUntil > now) v.MarkDamage = Math.Min(v.MarkLimit,v.MarkDamage + amount);
         if (u.Has(F.DrainHpBuff)) Heal(u,u,Percent(amount,u.Stat(F.DrainHpBuff)));
