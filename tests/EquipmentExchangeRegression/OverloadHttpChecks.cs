@@ -54,7 +54,7 @@ internal static class OverloadHttpChecks
         var html = await client.GetStringAsync("/admin/Users/Modify/990001");
         if (!html.Contains("id=\"ol-editor\"")) throw new Exception("editor not rendered");
         var csrf = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]+value=\"([^\"]+)\"").Groups[1].Value;
-        var catalog = await client.GetStringAsync(url);
+        var catalog = await client.GetStringAsync(url + "?lang=zh");
         var view = await client.GetStringAsync(slot);
         if (JsonDocument.Parse(catalog).RootElement.GetProperty("effects").GetArrayLength()!=135) throw new Exception("invalid catalog");
         var command = new GearPatch(JsonDocument.Parse(view).RootElement.GetProperty("revision").GetString()!,
@@ -66,11 +66,20 @@ internal static class OverloadHttpChecks
         if ((await client.PostAsJsonAsync(slot,command)).StatusCode != HttpStatusCode.Conflict) throw new Exception("stale edit accepted");
         var refreshed = await client.GetFromJsonAsync<GearView>(slot);
         if (refreshed?.Slots[0].Effects[2] != 7000815) throw new Exception("edited option missing");
+        if (refreshed.Recommendation is not { Slug: "quiry-blind-rudolph", Slots.Length: 4 } plan)
+            throw new Exception("missing wiki snapshot");
+        var apply = await client.PostAsJsonAsync(slot,new GearPatch(refreshed.Revision,plan.Slots,true));
+        apply.EnsureSuccessStatusCode();
+        var actual = await client.GetFromJsonAsync<GearView>(slot);
+        if (actual == null || !actual.Slots.All(s => s.Overload && s.Level == 5 && s.Effects.SequenceEqual(plan.Slots[s.Slot].Effects)))
+            throw new Exception("one click differs from preview");
         if (Environment.GetEnvironmentVariable("OL_RENDER_TEST")=="1")
         {
             File.WriteAllText("gear-render.html",html.Replace(csrf,"test"));
             File.WriteAllText("gear-catalog.json",catalog);
             File.WriteAllText("gear-view.json",view);
+            File.WriteAllText("gear-applied.json",await client.GetStringAsync(slot));
+            File.WriteAllText("gear-missing.json",await client.GetStringAsync(url+"/1002"));
         }
     }
 }

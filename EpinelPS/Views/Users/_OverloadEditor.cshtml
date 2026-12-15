@@ -17,16 +17,43 @@
                 <div><h3 class="h4 mb-1" id="ol-name"></h3><small id="ol-role"></small></div>
                 <div id="ol-combat"></div>
             </div>
-            <p class="small">保存后请重新登录，用该角色完成一次战役、射击场或个人突袭，再点「重新载入」。战力取自该场战斗，固定等级模式可能与大厅不同。</p>
-            <div class="ol-grid" id="ol-parts"></div>
-            <div class="ol-line mt-3">
-                <div class="ol-line">
-                    <button type="button" class="btn btn-primary" id="ol-equip">一键配齐满级 OL</button>
-                    <button type="button" class="btn btn-success" id="ol-save">保存所选修改</button>
+            <section aria-labelledby="ol-current-title">
+                <div class="ol-line mb-2">
+                    <h4 id="ol-current-title" class="h5 mb-0">当前装备</h4>
+                    <span class="small" id="ol-count"></span>
                 </div>
-                <span id="ol-summary" class="small"></span>
-            </div>
-            <p class="small mt-2 mb-0">一键配齐会直接保存四件 +5。已有 OL 保留原词条，普通装备退回背包，新装备默认满档攻击力、优越代码伤害和最大装弹数。可按角色调整，不消耗材料。</p>
+                <div id="ol-worn" class="ol-grid"></div>
+            </section>
+            <section aria-labelledby="ol-next-title" class="ol-next">
+                <div class="ol-line mb-3">
+                    <h4 class="h5 mb-0" id="ol-next-title">待配置装备</h4>
+                    <div class="ol-tabs" role="group" aria-label="选择配置方式">
+                        <button id="ol-wiki" type="button">NIKKE Hub 推荐</button>
+                        <button id="ol-edit" type="button">手动配置</button>
+                    </div>
+                </div>
+                <p id="ol-block" class="small" hidden></p>
+                <div id="ol-preview">
+                    <div class="ol-line mb-3">
+                        <div class="ol-targets" id="ol-targets"></div>
+                        <a id="ol-source" class="small" target="_blank" rel="noopener noreferrer"></a>
+                    </div>
+                    <div class="ol-grid" id="ol-plan"></div>
+                    <div class="ol-line mt-3">
+                        <span class="small" id="ol-warning"></span>
+                        <button type="button" class="btn btn-primary" id="ol-equip">按推荐一键配齐满级 OL</button>
+                    </div>
+                </div>
+                <div id="ol-manual" hidden>
+                    <p class="small">已有 OL 从当前词条开始编辑，其他部位优先载入推荐。只保存勾选的部位，普通装备退回背包。</p>
+                    <div class="ol-grid" id="ol-parts"></div>
+                    <div class="ol-line mt-3">
+                        <span id="ol-summary" class="small"></span>
+                        <button type="button" class="btn btn-success" id="ol-save">保存所选修改</button>
+                    </div>
+                </div>
+            </section>
+            <p class="small mb-0 mt-3">保存后重新登录游戏，用该角色完成一次战役、射击场或个人突袭，再点「重新载入」。战力取自该场战斗，固定等级模式可能与大厅不同。</p>
         </div>
     </div>
 </section>
@@ -35,9 +62,25 @@
     #ol-editor #ol-search,#ol-editor #ol-roster { flex:1 1 15rem; min-width:0 }
     #ol-editor { container-type:inline-size }
     #ol-editor .ol-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem }
-    @@container (max-width: 80rem) { #ol-editor .ol-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
-    @@container (max-width: 43rem) { #ol-editor .ol-grid { grid-template-columns:1fr } }
-    @@container (max-width: 22rem) { #ol-editor .ol-piece .ol-row { grid-template-columns:1fr } }
+    #ol-editor [hidden] { display:none!important }
+    #ol-editor .ol-next { margin-top:1.35rem; padding:1.1rem; border:1px solid #38ac9188; background:#25ac880a; border-radius:.8rem }
+    #ol-editor .ol-tabs, #ol-editor .ol-targets { display:flex; gap:.4rem; flex-wrap:wrap }
+    #ol-editor .ol-tabs button { border:1px solid #8294a566; border-radius:.5rem; color:inherit; background:transparent; padding:.38rem .75rem; font-size:.92rem }
+    #ol-editor .ol-tabs button[aria-pressed=true], #ol-editor .ol-targets span { background:#2ab58e22; border-color:#42bc99 }
+    #ol-editor .ol-tabs button:disabled { opacity:.55 }
+    #ol-editor .ol-targets span { padding:.3rem .55rem; font-size:.88rem; border-radius:.4rem; font-variant-numeric:tabular-nums }
+    #ol-editor .ol-data { padding:.8rem; border:1px solid #8193a566; border-radius:.6rem; min-width:0; font-size:.92rem }
+    #ol-editor .ol-data.ol-empty { border-style:dashed }
+    #ol-editor #ol-plan .ol-data { border-color:#35b99566 }
+    #ol-editor .ol-stat { display:flex; justify-content:space-between; align-items:baseline; gap:.25rem; flex-wrap:wrap; font-size:.85rem; margin-top:.32rem; font-variant-numeric:tabular-nums }
+    #ol-editor .ol-stat span:last-child { margin-left:auto }
+    #ol-editor #ol-warning { flex:1 1 20rem }
+    #ol-editor #ol-source { color:inherit; text-decoration:underline; text-underline-offset:3px }
+    @@container (max-width: 85rem) { #ol-editor #ol-parts { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+    @@container (max-width: 61rem) { #ol-editor .ol-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+    @@container (max-width: 45rem) { #ol-editor #ol-parts { grid-template-columns:1fr } }
+    @@container (max-width: 32rem) { #ol-editor .ol-grid { grid-template-columns:1fr } #ol-editor .ol-next { padding:.75rem } }
+    @@container (max-width: 26rem) { #ol-editor .ol-piece .ol-row { grid-template-columns:1fr } }
     #ol-editor #ol-refresh { color:inherit; border:1px solid #8294a588 }
     #ol-editor .ol-piece { padding:1rem; border:1px solid #8193a566; border-radius:.75rem; min-width:0 }
     #ol-editor .ol-piece.ol-active { border-color:#229a89; box-shadow:inset 3px 0 #229a89 }
@@ -84,7 +127,7 @@
     function caption(c) { return c.name + '  ·  Lv.' + c.level + '  ·  OL ' + c.count + '/4  ·  ' + c.tid; }
     function filter() {
         const text = search.value.trim().toLowerCase();
-        const matches = roster.filter(c => [c.name, c.corp, c.tid, c.csn].join(' ').toLowerCase().includes(text));
+        const matches = roster.filter(c => [c.name, c.alias, c.slug, c.corp, c.tid, c.csn].join(' ').toLowerCase().includes(text));
         picker.replaceChildren(...matches.map(c => new Option(caption(c), c.csn)));
         if (current && matches.some(c => c.csn === current.csn)) picker.value = current.csn;
         load();
@@ -100,15 +143,57 @@
             if (ticket === mine) render(view);
         } catch (error) { if (ticket === mine) message(error.message,true); }
     }
-    function defaults() {
-        return [100400,100100,100300].map(group => groups.get(group).at(-1).id);
+    function card(slot, preview) {
+        const box = node('div','ol-data'), line = node('div','ol-line');
+        const worn = current.slots[slot.slot];
+        const ol = preview || slot.overload;
+        const state = ol ? 'OL +' + slot.level : slot.tid ? slot.rarity + ' +' + slot.level : '未装备';
+        line.append(node('strong','',names[slot.slot]),node('span','',state));
+        box.append(line);
+        if (!preview && slot.tid) box.title = '装备 ID ' + slot.tid;
+        if (!preview && !slot.tid) box.classList.add('ol-empty');
+        if (!ol && slot.tid) box.append(node('small','','普通装备 · ' + slot.tid));
+        if (ol) slot.effects.forEach((id,i) => {
+            const row = node('div','ol-stat');
+            const effect = effects.get(id);
+            const label = effect?.name || (id ? '未知词条 ' + id : '空词条');
+            const value = effect ? 'T' + effect.tier + ' · ' + effect.percent.toFixed(2) + '%' : '—';
+            row.append(node('span','',(worn.locked[i] ? '已锁定 · ' : '') + label),node('span','',value));
+            box.append(row);
+        });
+        if (slot.pending) box.append(node('small','','洗练待确认'));
+        return box;
+    }
+    function mode(wiki) {
+        get('wiki').setAttribute('aria-pressed',String(wiki));
+        get('edit').setAttribute('aria-pressed',String(!wiki));
+        get('preview').hidden = !wiki;
+        get('manual').hidden = wiki;
+        summary();
+    }
+    function showPlan(plan) {
+        const valid = plan?.slots.length === 4 && !plan.blocked;
+        get('block').hidden = valid;
+        get('block').textContent = valid ? '' : plan?.blocked || 'NIKKE Hub 暂无本角色的推荐，请手动配置。';
+        get('plan').replaceChildren();
+        get('targets').replaceChildren();
+        if (valid) {
+            get('source').textContent = '角色页 ↗ · 推荐快照 ' + plan.date;
+            get('source').href = 'https://nikkehub.com/zh-tw/nikkes/' + encodeURIComponent(plan.slug);
+            get('targets').append(...plan.targets.map(t => node('span','',t.name + ' × ' + t.count)));
+            get('plan').append(...plan.slots.map(s => card(s,true)));
+            const unused = 12 - plan.targets.reduce((n,t) => n+t.count,0);
+            get('warning').textContent = (unused ? '按推荐留空 ' + unused + ' 条。' : '') +
+                '点击后直接保存四件 +5，不消耗材料。已有 OL 未锁定词条将按上方方案替换，已锁定词条保留，普通装备退回背包。';
+        }
+        mode(valid);
     }
     function piece(slot) {
         const box = node('div','ol-piece');
         const name = names[slot.slot], line = node('div','ol-line');
         const toggle = node('input',''); toggle.type = 'checkbox';
         const label = node('label','fw-bold'); label.append(toggle,name);
-        line.append(label,node('small','',slot.tid ? (slot.overload ? 'OL' : '普通装备') + ' +' + slot.level + ' · ' + slot.tid : '未装备'));
+        line.append(label,node('small','',slot.overload ? '编辑 OL' : '新配 OL'));
         box.append(line);
         if (slot.pending) {
             toggle.disabled = true;
@@ -120,12 +205,12 @@
         for (let n=0; n<=5; n++) level.add(new Option('OL  +' + n,n));
         level.value = slot.overload ? slot.level : 5;
         box.append(level);
-        const initial = slot.overload ? slot.effects : defaults();
+        const initial = slot.overload ? slot.effects : current.recommendation?.slots[slot.slot]?.effects || [0,0,0];
         const rows = initial.map((id,index) => {
             const row = node('div','ol-row');
             const title = name + '词条 ' + (index+1);
             const type = select(title), tier = select(title + '档位');
-            if (index || !id) type.add(new Option('无词条',0));
+            if (index || !id) type.add(new Option(index ? '无词条' : '请选择词条',0));
             for (const [group,list] of groups) type.add(new Option(list[0].name, group));
             type.value = effects.get(id)?.group || 0;
             function fill(value) {
@@ -157,7 +242,15 @@
     function summary() {
         const selected = controls.filter(x => x.toggle.checked);
         get('save').disabled = saving || !selected.length;
-        get('equip').disabled = saving || selected.length > 0 || controls.some(x => x.slot.pending);
+        const plan = current?.recommendation;
+        const matches = plan?.slots.length === 4 && plan.slots.every(s => {
+            const actual = current.slots[s.slot];
+            return actual.overload && actual.level === s.level && actual.effects.every((id,i) => id === s.effects[i]);
+        });
+        get('wiki').disabled = saving || selected.length > 0 || plan?.slots.length !== 4;
+        get('edit').disabled = saving;
+        get('equip').disabled = get('wiki').disabled || matches;
+        get('equip').textContent = matches ? '当前装备已符合推荐' : '按推荐一键配齐满级 OL';
         get('summary').textContent = selected.length ? '已选 ' + selected.length + ' 件 · 修改后自动勾选' : '勾选部位可单独换装';
         for (const el of [picker,search]) el.disabled = saving || selected.length > 0;
         get('refresh').disabled = saving;
@@ -172,15 +265,17 @@
         get('role').textContent = [roles[c.role] || c.role, c.corp, 'Lv.' + c.level, 'OL ' + c.count + '/4'].join('  ·  ');
         const r = view.reading;
         get('combat').textContent = r ? '战力已验证  ' + r.combat.toLocaleString() + ' · ' + r.mode + ' Lv.' + r.level + ' · ' + new Date(r.at).toLocaleString() : '战力待同步';
+        get('count').textContent = '只读 · 已穿戴 ' + view.slots.filter(s => s.tid).length + '/4';
+        get('worn').replaceChildren(...view.slots.map(s => card(s,false)));
         controls = view.slots.map(piece);
         get('parts').replaceChildren(...controls.map(c => c.box));
+        showPlan(view.recommendation);
         content.hidden = false;
         message('');
-        summary();
     }
     async function save(all) {
         if (saving || !current) return;
-        const slots = all ? current.slots.map(s => ({slot:s.slot,level:5,effects:s.overload && s.effects[0] ? s.effects : defaults()}))
+        const slots = all ? current.recommendation.slots
             : controls.filter(c => c.toggle.checked).map(c => c.value());
         if (slots.some(s => !s.effects[0])) return message('请先选择第一条词条。',true);
         saving = true;
@@ -188,12 +283,15 @@
         get('parts').inert = true;
         message('正在保存…');
         try {
-            const view = await request('/' + current.csn,{revision:current.revision,slots});
+            const view = await request('/' + current.csn,{revision:current.revision,slots,useRecommendation:all});
             render(view);
+            if (!all) mode(false);
             message('已保存 ' + slots.length + ' 件装备。请重新登录游戏以同步。');
         } catch (error) { message(error.message,true); }
         finally { saving = false; get('parts').inert = false; summary(); }
     }
+    get('wiki').onclick = () => mode(true);
+    get('edit').onclick = () => mode(false);
     get('save').onclick = () => save(false);
     get('equip').onclick = () => save(true);
     get('refresh').onclick = load;

@@ -25,7 +25,18 @@ public class OverloadController : Controller
                 var row = data.CharacterTable[c.Tid];
                 var key = row.NameLocalkey ?? "";
                 var name = LocaleNameResolver.Resolve(key, lang);
-                return new { c.Csn, c.Tid, name = name == key ? AdminApiController.LookupRealName(key) : name,
+                var slug = NikkeHubBuild.Find(row)?.Slug;
+                // These two variants were released after the local name table.
+                var alias = slug switch
+                {
+                    "quiry-blind-rudolph" => "基里：眼花魯道夫",
+                    "bready-santa-stollen" => "布蕾德：聖誕蛋糕",
+                    _ => null
+                };
+                if (name == key) name = alias ?? AdminApiController.LookupRealName(key);
+                if (lang is "zh" or "zh-cn" && name == alias)
+                    name = name.Replace("魯", "鲁").Replace("聖誕", "圣诞");
+                return new { c.Csn, c.Tid, name, slug, alias,
                     level = user.GetCharacterLevel(c.Csn, c.Level), role = row.Class.ToString(),
                     corp = row.Corporation.ToString(), count = counts.GetValueOrDefault(c.Csn) };
             }).OrderByDescending(c => c.level).ThenBy(c => c.name).ToArray();

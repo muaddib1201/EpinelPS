@@ -614,11 +614,73 @@ await Run("combat requires a matching game report after inventory refresh and ex
     Check(Read().Reading == null,"skill change left an old power reading");
 });
 
+await Run("all 208 NIKKE Hub builds respect slot and group limits, leave only deliberate gaps and never guess variants", () =>
+{
+    var empty = Enumerable.Range(0,4).Select(i => new GearSlot(i,0,0,false,new int[3],new bool[3],false)).ToArray();
+    var catalog = OverloadEditor.Effects().ToDictionary(x => x.Id);
+    var slugs = new HashSet<string>();
+    int incomplete = 0;
+    foreach (var character in data.CharacterTable.Values.Where(c => c.IsVisible).DistinctBy(c => c.NameCode))
+    {
+        var plan = OverloadRecommendation.Plan(character, empty);
+        if (plan == null) continue;
+        Check(slugs.Add(plan.Slug) && plan.Blocked == null && plan.Slots.Length == 4, "invalid plan " + plan.Slug);
+        var actual = plan.Slots.SelectMany(s => s.Effects).Where(id => id != 0).Select(id => catalog[id]).ToArray();
+        foreach (var s in plan.Slots)
+        {
+            var groups = s.Effects.Where(id => id != 0).Select(id => catalog[id].Group).ToArray();
+            Check(s.Level == 5 && s.Effects.Length == 3 && s.Effects[0] != 0 &&
+                groups.Distinct().Count() == groups.Length, "illegal group or position in " + plan.Slug);
+        }
+        Check(plan.Targets.Sum(t => t.Count) == actual.Length && actual.All(e => e.Tier == 15) &&
+            plan.Targets.All(t => actual.Count(e => e.Group == t.Group) == t.Count), "wrong totals " + plan.Slug);
+        if (actual.Length < 12) incomplete++;
+    }
+    Check(slugs.Count == 208 && incomplete == 3, "incomplete snapshot");
+    Check(OverloadRecommendation.Plan(data.CharacterTable.Values.First(c => c.NameCode == 3015),empty) == null, "Sakura variant borrowed a recommendation");
+    Check(OverloadRecommendation.Plan(data.CharacterTable[301707],empty)!.Targets.Select(t=>t.Count).SequenceEqual(new[]{4,4,1,3}), "wrong Anis");
+    return Task.CompletedTask;
+});
+
+await Run("Quiry Blind Rudolph matches 4/4/2/2, honors locked positions and round trips actual equipment", async () =>
+{
+    Reset(3110701,0);
+    var user = Current();
+    user.Characters[0].Tid = 203401;
+    GearView View() => OverloadEditor.Read(user,1001);
+    var start = View();
+    Check(start.Slots.Count(s => s.Tid == 0) == 3 && start.Slots[0].Rarity == "T7", "preview overwrote current gear");
+    var plan = start.Recommendation!;
+    var tally = plan.Slots.SelectMany(s => s.Effects).Order().ToArray();
+    Check(plan.Slug == "quiry-blind-rudolph" && tally.SequenceEqual(new[]{7000515,7000515,7000515,7000515,
+        7000715,7000715,7000815,7000815,7001215,7001215}), "wrong Quiry build");
+    var invalid = plan.Slots.Select(c => c.Slot == 2 ? c with {Level=4} : c).ToArray();
+    try { OverloadEditor.Save(user,1001,new(start.Revision,invalid,true)); throw new Exception("altered preview accepted"); }
+    catch (BadHttpRequestException e) { Check(e.StatusCode == 409 && View().Revision == start.Revision,"unexpected change"); }
+
+    var view = OverloadEditor.Save(user,1001,new(start.Revision,plan.Slots,true));
+    Check(view.Slots.All(s => s.Overload && s.Level == 5) && user.Items.Single(i=>i.Isn==101).Csn == 0, "incorrect replacement");
+    Persisted();
+    var inventory = await Send("get",new ReqGetInventoryData(),ResGetInventoryData.Parser);
+    Check(inventory.Awakenings.SelectMany(a => new[]{a.Option.Option1Id,a.Option.Option2Id,a.Option.Option3Id}).Order()
+        .SequenceEqual(tally),"inventory missing recommended effects");
+    user = Current();
+    var option = user.EquipmentAwakenings.Single(a=>a.Isn==user.Items.Single(i=>i.Csn==1001 && i.Position==3).Isn).Option;
+    option.Option3Id = 7000702;
+    option.Option3Lock = true;
+    view = View();
+    Check(view.Recommendation!.Slots[3].Effects[2]==7000702, "move or upgrade of lock");
+    var applied = OverloadEditor.Save(user,1001,new(view.Revision,view.Recommendation.Slots,true));
+    Check(applied.Slots[3].Effects[2]==7000702 && applied.Slots[3].Locked[2] && user.EquipmentAwakenings.Count == 4, "lost lock");
+    user.EquipmentAwakenings.Single(a=>a.Option.Option3Lock).Option.Option3Id = 7001315;
+    Check(View().Recommendation is { Blocked:not null, Slots.Length:0 }, "incompatible lock ignored");
+});
+
 await Run("admin gear page renders and enforces authentication, CSRF and revision checks", async () =>
 {
     Reset(3110701,0);
-    Current().Characters[0].Tid = data.CharacterTable.Values.First(x => x.Class == CharacterClassType.Attacker).Id;
-    Current().Characters[1].Tid = data.CharacterTable.Values.First(x => x.Class == CharacterClassType.Supporter).Id;
+    Current().Characters[0].Tid = 203401;
+    Current().Characters[1].Tid = data.CharacterTable.Values.First(x => x.NameCode == 3015).Id;
     await OverloadHttpChecks.Run((CoreInfo)dbProperty.GetValue(null)!);
 });
 

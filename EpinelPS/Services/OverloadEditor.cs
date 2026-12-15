@@ -7,11 +7,11 @@ using Newtonsoft.Json;
 
 namespace EpinelPS.Services;
 
-public sealed record GearPatch(string Revision, GearChoice[] Slots);
+public sealed record GearPatch(string Revision, GearChoice[] Slots, bool UseRecommendation = false);
 public sealed record GearChoice(int Slot, int Level, int[] Effects);
 public sealed record GearEffect(int Id, int Group, string Name, int Tier, decimal Percent);
-public sealed record GearSlot(int Slot, int Tid, int Level, bool Overload, int[] Effects, bool[] Locked, bool Pending);
-public sealed record GearView(int Csn, int Tid, string Revision, GearSlot[] Slots, GearReading? Reading);
+public sealed record GearSlot(int Slot, int Tid, int Level, bool Overload, int[] Effects, bool[] Locked, bool Pending, string Rarity = "");
+public sealed record GearView(int Csn, int Tid, string Revision, GearSlot[] Slots, GearReading? Reading, GearRecommendation? Recommendation);
 public sealed record GearReading(long Combat, int Level, string Mode, DateTimeOffset At);
 
 public static class OverloadEditor
@@ -78,9 +78,11 @@ public static class OverloadEditor
                     [opt.Option1Id, opt.Option2Id, opt.Option3Id],
                     [opt.Option1Lock || opt.IsOption1DisposableLock, opt.Option2Lock || opt.IsOption2DisposableLock,
                         opt.Option3Lock || opt.IsOption3DisposableLock],
-                    records.Any(a => a.IsNewData) || records.Length > 1);
+                    records.Any(a => a.IsNewData) || records.Length > 1,
+                    item == null ? "" : data.ItemEquipTable[item.ItemType].ItemRare.ToString());
             }).ToArray();
-            return new(csn, character.Tid, Revision(user, character), slots, GearCombat.Read(user, character));
+            return new(csn, character.Tid, Revision(user, character), slots, GearCombat.Read(user, character),
+                OverloadRecommendation.Plan(data.CharacterTable[character.Tid], slots));
         }
     }
 
@@ -96,6 +98,15 @@ public static class OverloadEditor
                 choices.Any(s => s == null || s.Slot is < 0 or > 3 || s.Level is < 0 or > 5 || s.Effects?.Length != 3) ||
                 choices.DistinctBy(s => s.Slot).Count() != choices.Length)
                 throw new BadHttpRequestException("请检查部位、装备等级和词条数量。");
+
+            if (patch.UseRecommendation)
+            {
+                if (before.Recommendation is not { Blocked: null, Slots.Length: 4 } plan ||
+                    choices.Length != 4 || choices.Any(c => c.Level != plan.Slots[c.Slot].Level ||
+                        !c.Effects.SequenceEqual(plan.Slots[c.Slot].Effects)))
+                    throw new BadHttpRequestException("推荐配置已变更或无法应用，请重新载入。", 409);
+                choices = plan.Slots;
+            }
 
             var data = GameData.Instance;
             var cls = data.CharacterTable[character.Tid].Class;
