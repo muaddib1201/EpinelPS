@@ -18,6 +18,8 @@ using Paseto.Builder;
 // Builds the save for a separate calibration server and reads the reports it collects.
 //   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
 //   prepare2, verify2                           same with the second-round squads: full bursts and all six weapon types
+//   prepare3, verify3                           new squads with equipment and bursts, plus forecast.json written before anyone plays
+//   plan3, show3                                search such squads, or print one simulated fight
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
 //   dump    <StaticData.pack> <report folder>   writes the settings behind the reported units to static.json
@@ -28,14 +30,21 @@ if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
 if (args.Length == 3 && args[0] == "probe") return await Probe(args[1], args[2]);
 if (args.Length == 3 && args[0] == "dump") return await Dump(args[1], args[2]);
 if (args.Length == 3 && args[0] == "plan") return await Plan(args[1], int.Parse(args[2]));
-if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
-if (args.Length != 3 || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2"))
+if (args.Length == 3 && args[0] is "plan3" or "show3")
 {
-    Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
+    var planned = new GameData(args[1]);
+    typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, planned);
+    await GameDataInitializer.InitializeGameData(new Progress<double>());
+    return args[0] == "show3" ? ThirdRound.Show(args[2]) : ThirdRound.Plan(int.Parse(args[2]));
+}
+if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
+if (args.Length != 3 || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3"))
+{
+    Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2|prepare3|verify3 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
     return 2;
 }
 
-bool second = args[0].EndsWith('2');
+bool second = args[0].EndsWith('2'), third = args[0].EndsWith('3');
 const string Email = "calibration@nikke.local", Password = "calib400";
 string output = Path.GetFullPath(args[2]);
 Directory.CreateDirectory(output);
@@ -163,16 +172,23 @@ if (second)
     opponents = [("校准丁", "冲锋枪、霰弹枪、火箭筒爆裂", plain, 0), ("校准戊", "狙击、机枪、步枪爆裂", plain, 0), ("校准己", "机枪、霰弹枪、步枪爆裂", plain, 0)];
 }
 
+if (third)
+{
+    cast = Rows(ThirdRound.OwnIds);
+    own = ThirdRound.Own;
+    opponents = ThirdRound.Rivals.Select(x => (x.Name, x.Note, x.Specs, 0)).ToArray();
+}
+
 var player = NewUser(Email, "校准员", "竞技场校准专用");
 AdminCommands.AddAllCharacters(player);
 foreach (var c in player.Characters) c.Level = 400;
-Upgrade(player, cast, own, second ? 0 : 20);
+Upgrade(player, cast, own, second || third ? 0 : 20);
 player.Currency[(CurrencyType)6001] = 50;
 var rivals = new List<User>();
 foreach (var o in opponents)
 {
     var user = NewUser($"rival{rivals.Count + 1}@nikke.local", o.Name, o.Note);
-    Upgrade(user, second ? Rows(secondRivals[rivals.Count]) : cast, o.Specs, o.Research);
+    Upgrade(user, second ? Rows(secondRivals[rivals.Count]) : third ? Rows(ThirdRound.RivalIds[rivals.Count]) : cast, o.Specs, o.Research);
     rivals.Add(user);
 }
 
@@ -209,13 +225,15 @@ void Balance(User user, long goal)
         }
     }
 }
-long target = rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest; return Power(u); });
-foreach (var u in rivals.Append(player)) Balance(u, target);
+// Third-round squads differ by a few percent, far from the first penalty step, and keep their planned skill levels.
+long target = third ? Power(player) : rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest; return Power(u); });
+if (!third) foreach (var u in rivals.Append(player)) Balance(u, target);
 foreach (var u in rivals.Append(player))
     Console.WriteLine($"{context.Users.Find(u.ID)!.Nickname}: power {Power(u)} ({(Power(u) - target) * 100.0 / target:+0.00;-0.00}%), skills " +
         string.Join(" ", u.UserTeams[3].Teams[0].Slots.Select(s => u.GetCharacterBySerialNumber(s.Value)!).Select(c => $"{c.Skill1Lvl}/{c.Skill2Lvl}/{c.UltimateLevel}")));
 Console.WriteLine("squad: " + string.Join(", ", cast.Select(c => $"{LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} ({c.Id})")));
 JsonDb.Save();
+if (third) ThirdRound.Forecast(player, rivals, Path.Combine(output, "forecast.json"));
 
 if (args[0].StartsWith("verify"))
 {

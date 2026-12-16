@@ -28,5 +28,23 @@ The rules were derived from these ten fights, so they are no independent proof. 
 with bursts beyond 17 s, squads with bursts and equipment together, and most individual skills. Set `ARENA_TRACE` to part
 of a report's file name to make `replay` print the first simulated fight event by event.
 
+## Third round: a forecast
+
+`ArenaCalibration plan3 <StaticData.pack> <seed>` finds squads, `setup.py --round 3` builds the server and writes `forecast.json`. None of the
+twenty characters fought in rounds one or two, and everybody wears equipment. `forecast-round3.json` was committed before the fights
+(rules of commit f5f49c1, 2000 simulated fights each, squads at levels 400 and within 4% total power):
+
+| Rival | Winner | Seconds (5% - median - 95%) | Survivors own : rival | Full bursts own : rival |
+|---|---|---|---|---|
+| 校准庚 | player 99.8% | 15.3 - 15.6 - 16.2 | 4 : 0 | 1 : 1 |
+| 校准辛 | rival 95.8% | 33.0 - 34.5 - 36.7 | 0 : 2 | 1 : 1 |
+| 校准壬 | player 100% | 34.3 - 35.3 - 35.5 | 4 : 0 | 2 : 1 |
+
+Each rival is fought twice. The rules pass when all six winners match, at least five lengths lie within the band widened by one second
+on both sides, survivors differ by at most one, and the player's side reaches exactly the forecast number of full bursts. Damage and shots
+per unit are compared as well but only tell where a deviation comes from. Anything else is a miss, whatever the explanation.
+
+The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.
+
 Once a round with new squads has been predicted correctly, set `ChampionBattle.SeasonRules` to `BuildRules` so that new seasons use full upgrades.
 Seasons already in progress keep the rules they started with.
