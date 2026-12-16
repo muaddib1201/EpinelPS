@@ -13,6 +13,10 @@ internal sealed partial class ChampionBattle
     static V? AtLevel<V>(Dictionary<int,V> table, int id, int level) where V : class =>
         id <= 0 ? null : table.GetValueOrDefault(id + Math.Clamp(level, 1, 10) - 1) ?? table.GetValueOrDefault(id);
 
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,HashSet<int>> connected = new();
+    static bool IsConnected(int id) => connected.GetValue(GameData.Instance.FunctionRecords, _ =>
+        GameData.Instance.FunctionRecords.Values.SelectMany(x => x.ConnectedFunction).Where(x => x != 0).ToHashSet()).Contains(id);
+
     // A state effect is a container, not a FunctionId. Its functions already carry their level.
     static void LoadSkill(Fighter u, int slot, TableType table, int id, int level)
     {
@@ -28,6 +32,8 @@ internal sealed partial class ChampionBattle
                      .Concat(state.HurtFunctionIdList).Where(x => x > 0).Distinct())
         {
             if (!db.FunctionRecords.TryGetValue(key, out var f)) continue;
+            // No trigger of its own and named by another effect: it waits for that effect.
+            if (u.Detailed && f.TimingTriggerType == T.None && IsConnected(f.Id)) continue;
             var trigger = f.TimingTriggerType == T.None ? T.OnStart : f.TimingTriggerType;
             if (!u.Passives.TryGetValue(trigger, out var list)) u.Passives.Add(trigger, list = []);
             list.Add(f);
@@ -111,10 +117,11 @@ internal sealed partial class ChampionBattle
         units.Any(x => x.Side == u.Side && x.Hp > 0 && (!excludeSelf || u != x) &&
             (x.Data.Burst == step || x.Data.Burst == (int)BurstStep.AllStep));
 
-    bool Condition(Fighter u, Fighter v, S kind, FunctionStandardType standard, long value)
+    bool Condition(Fighter u, Fighter v, S kind, FunctionStandardType standard, long value, Fighter? target)
     {
         if (kind == S.None) return true;
-        var x = standard == FunctionStandardType.User ? u : v;
+        var x = standard == FunctionStandardType.User ? u :
+            u.Detailed && standard == FunctionStandardType.TriggerTarget ? target ?? v : v;
         int id = (int)value;
         int Squad() => units.Count(y => y.Side == u.Side && y.Hp > 0 && y.Row.Squad == u.Row.Squad);
         int Alive() => teams[x.Side].Alive;
@@ -144,7 +151,7 @@ internal sealed partial class ChampionBattle
             S.IsCheckMonsterUnder => teams[1-u.Side].Alive <= id,
             S.IsCheckTeamDeadNumUp => 5-Alive() >= id,
             S.IsCheckTeamDeadNumUnder => 5-Alive() <= id,
-            S.IsCheckEnemyNikke => x.Side != u.Side,
+            S.IsCheckEnemyNikke => u.Detailed || x.Side != u.Side,
             S.IsBurstStepState => teams[u.Side].Step == id,
             S.IsBurstSkillStep or S.IsBurstStepCheck => x.Step == id,
             S.IsCheckTeamBurstNextStep => HasStep(u, id, false),
@@ -166,14 +173,50 @@ internal sealed partial class ChampionBattle
             S.IsCheckPosition => x.Index % 5 + 1 == id,
             S.IsCharging => x.Shot.ChargeTime > 0 && x.ReloadUntil <= now && x.Next > now,
             S.IsFullCharge => x.Shot.ChargeTime > 0 && x.Next <= now,
-            S.IsCheckTarget => id == 2 && x.Side != u.Side,
-            S.IsCheckNotTarget => id == 2 && x.Side == u.Side,
+            S.IsCheckTarget => !u.Detailed && id == 2 && x.Side != u.Side,
+            S.IsCheckNotTarget => u.Detailed || id == 2 && x.Side == u.Side,
             S.IsDefUnder => Defense(x) <= id,
             S.IsFunctionTypeOffCheck => (uint)id < (uint)x.Stats.Length && !x.Has((F)id),
             S.IsCheckMonsterExcludeNoneType => teams[1-u.Side].Alive == id,
             S.IsCheckCharacter or S.IsCharacter => x.Row.NameCode == id || x.Row.ResourceId == id,
             _ => false
         };
+    }
+
+    bool Allowed(Fighter u, Fighter v, FunctionRecord f, Fighter? target)
+    {
+        var x = u.Detailed && f.StatusTrigger2Standard is FunctionStandardType.FunctionTarget ? v : u;
+        int stacks = x.Stacks((int)f.StatusTriggerValue);
+        return Condition(u,v,f.StatusTriggerType,f.StatusTriggerStandard,f.StatusTriggerValue,target) &&
+            f.StatusTrigger2Type switch
+            {
+                S.IsCheckFunctionOverlap => stacks == f.StatusTrigger2Value,
+                S.IsCheckFunctionOverlapUnder => stacks <= f.StatusTrigger2Value,
+                S.IsCheckFunctionOverlapUp => stacks >= f.StatusTrigger2Value,
+                _ => Condition(u,v,f.StatusTrigger2Type,f.StatusTrigger2Standard,f.StatusTrigger2Value,target)
+            };
+    }
+
+    // Effects that last only while their condition holds ("while at full stacks", "while below 60% health").
+    readonly List<(Fighter Holder, Effect Effect, Fighter? Target)> kept = [];
+    void Keep(Fighter u, Fighter v, FunctionRecord f, Fighter? target)
+    {
+        if (u.Detailed && f.KeepingType == FunctionKeepingType.Off && f.DurationType == DurationType.Battles &&
+            f.StatusTriggerType != S.None && v.Buffs.TryGetValue(Group(f), out var b) && b.Row == f)
+            kept.Add((v,b,target));
+    }
+
+    void Lapse()
+    {
+        for (int i = kept.Count-1; i >= 0; i--)
+        {
+            if (i >= kept.Count) continue;
+            var (v,b,target) = kept[i];
+            bool current = v.Buffs.TryGetValue(Group(b.Row), out var now) && now == b;
+            if (current && Allowed(b.Source,v,b.Row,target)) continue;
+            kept.RemoveAt(i);
+            if (current) Remove(v,Group(b.Row),b);
+        }
     }
 
     // Chains can point back to the same skill (e.g. on-healed and counterattack).
@@ -186,6 +229,12 @@ internal sealed partial class ChampionBattle
 
     void Apply(Fighter u, FunctionRecord f, Fighter? target, bool delayed = false)
     {
+        // Waiting is not re-entrancy: a volley schedules its next shot while the current one resolves.
+        if (u.Detailed && f.DelayType == DurationType.TimeSec && f.DelayValue > 0 && !delayed)
+        {
+            Later(f.DelayValue * 10, () => { if (u.Hp > 0) Apply(u, f, target, true); });
+            return;
+        }
         if (resolving.Count >= 32 || !resolving.Add((u.Index, f.Id))) return;
         try
         {
@@ -198,18 +247,12 @@ internal sealed partial class ChampionBattle
             void One(Fighter v)
             {
                 if (v.Hp == 0 && f.FunctionType != F.Resurrection && f.TimingTriggerType != T.OnDead) return;
-                if (!Condition(u,v,f.StatusTriggerType,f.StatusTriggerStandard,f.StatusTriggerValue) ||
-                    !(f.StatusTrigger2Type switch
-                    {
-                        S.IsCheckFunctionOverlap => u.Stacks((int)f.StatusTriggerValue) == f.StatusTrigger2Value,
-                        S.IsCheckFunctionOverlapUnder => u.Stacks((int)f.StatusTriggerValue) <= f.StatusTrigger2Value,
-                        S.IsCheckFunctionOverlapUp => u.Stacks((int)f.StatusTriggerValue) >= f.StatusTrigger2Value,
-                        _ => Condition(u,v,f.StatusTrigger2Type,f.StatusTrigger2Standard,f.StatusTrigger2Value)
-                    })) return;
+                if (!Allowed(u,v,f,target)) return;
                 if (v.Side != u.Side && f.Buff == BuffType.DeBuff && v.Has(F.DebuffImmune)) return;
                 if (f.LimitValue > 0 && u.Uses.GetValueOrDefault(f.Id) >= f.LimitValue) return;
                 applied = true;
                 Execute(u, f, v);
+                Keep(u, v, f, target);
             }
             if (f.FunctionType == F.Resurrection)
             {

@@ -140,6 +140,43 @@ internal static class ChampionBuildChecks
                 $"client fights with {name} are reproduced ({median:0.0} of {seconds:0.0} s{string.Concat(hits.Where(h => !seen.Contains(h)).Select(h => $", no hit of {h}"))})");
         }
 
+        // The third round, all twenty characters new and equipped. Effects that repeat every second, stacks that multiply another
+        // effect and volleys that schedule their own next shot decide these fights.
+        ChampionSlot Armed(int id, int slot, int grade, bool overload, int cube, int collection, int bond)
+        {
+            var row = db.CharacterTable.Values.First(c => c.NameCode == db.CharacterTable[id].NameCode && c.GradeCoreId == 1 + grade);
+            int role = row.Class switch { CharacterClassType.Attacker => 1, CharacterClassType.Defender => 2, _ => 3 };
+            var build = new CupBuild
+            {
+                Bond = bond, Cube = cube, CubeLevel = cube > 0 ? 5 : 0, FavoriteLevel = Math.Max(0, collection),
+                Gear = Enumerable.Range(1, 4).Select(part => new CupGear(3000001 + part * 100000 + role * 10000 + (overload ? 1000 : 900), 5,
+                    (int)row.Corporation, overload ? [7000815, 7000515, 7000705] : null)).ToList(),
+                Favorite = collection < 0 ? 0 : db.FavoriteItemTable.Values.First(f => f.NameCode == 0 && f.FavoriteRare == FavoriteItemRare.SR &&
+                    f.WeaponType == db.CharacterShots[row.ShotId].WeaponType).Id
+            };
+            var training = new CupTraining(grade, 7, 7, 7);
+            return new(1, slot, slot, row.Id, 0, CombatBuild.Stats(row, 400, training, build).Power, (int)row.UseBurstSkill) { Training = training, Build = build };
+        }
+        ChampionLineup Third(int[] squad, int[] overloads, int cubed = 0) => new(0, null, squad.Select((id, i) =>
+            Armed(id, i + 1, 3, overloads.Contains(i + 1), cubed == i + 1 ? 1000303 : 0, -1, 10)).ToList());
+        var player = Third([423201, 141101, 111101, 116201, 111001], [2, 5], 3);
+        (string Name, ChampionLineup Rival, double Seconds)[] third =
+        [
+            ("sustained damage", Third([258101, 201401, 113101, 140101, 317101], [2, 5]), 12.0),
+            ("linked stacks", Third([141201, 110201, 313201, 327001, 218201], [1, 4]), 21.3),
+            ("volleys", new(0, null, [Armed(112101, 1, 10, false, 0, 15, 10), Armed(209101, 2, 10, false, 0, 15, 10), Armed(586101, 3, 7, false, 0, -1, 30),
+                Armed(314201, 4, 10, false, 0, 5, 10), Armed(324001, 5, 10, false, 0, 15, 30)]), 24.2),
+        ];
+        foreach (var (name, rival, seconds) in third)
+        {
+            var fights = Enumerable.Range(0, 60).Select(i => ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, player, rival)).ToArray();
+            double median = fights.Select(f => f.Duration / 1000d).Order().ElementAt(30);
+            // Ten shots, one every fifth of a second. A single fight may lack one: it hit a target that was immune.
+            var volley = fights.SelectMany(f => f.Events).Where(e => e.Source == 3 && e.Kind == CupAction.Skill).Select(e => e.Ms).ToHashSet();
+            Check(fights.Count(f => f.RedWon) >= 57 && Math.Abs(median - seconds) < 3 && Enumerable.Range(0, 5).All(i => volley.Contains(i * 200)),
+                $"client fights with {name} are reproduced ({median:0.0} of {seconds:0.0} s)");
+        }
+
         // Nobody may hang or break a battle, whatever weapon or skill the next season brings.
         var everyone = first.Values.Where(c => db.CharacterShots.ContainsKey(c.ShotId)).OrderBy(c => c.Id).ToArray();
         int longest = 0;

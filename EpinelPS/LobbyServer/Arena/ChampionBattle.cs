@@ -66,6 +66,8 @@ internal sealed partial class ChampionBattle
         public readonly Dictionary<T,List<FunctionRecord>> Passives = [];
         public readonly Dictionary<int,int> Counts = [], Uses = [], Modifiers = [];
         public readonly Dictionary<int,Effect> Buffs = [];
+        // Damage or healing that repeats every second, by effect group.
+        public readonly Dictionary<int,object> Ticking = [];
         public readonly int[] Stats = new int[256];
         public int Stat(F type) => Stats[(int)type];
         public bool Has(F type) => Stat(type) != 0;
@@ -228,6 +230,7 @@ internal sealed partial class ChampionBattle
                 if (u.Hp > 0) next = Math.Min(next, Math.Max(u.Next, u.Stun));
             now = Math.Clamp(next, now, Limit);
             while (pending.TryPeek(out _, out var at) && at.Ms <= now) pending.Dequeue()();
+            Lapse();
             if (teams[0].Alive == 0 || teams[1].Alive == 0) break;
             int first = Roll(2);
             for (int i = 0; i < 10; i++)
@@ -248,6 +251,7 @@ internal sealed partial class ChampionBattle
                     if (u.Detailed && teams[u.Side].Energy == Gauge && teams[u.Side].Step == 0) TryBurst(u.Side);
                 }
             }
+            Lapse();
             if (now == pulse)
             {
                 pulse += 50;

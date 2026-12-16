@@ -21,6 +21,40 @@ internal sealed partial class ChampionBattle
     }
 
     static int StackCap(FunctionRecord f) => f.FullCount is > 1 and <= 1000 ? f.FullCount : 1;
+    // Above that the number names another effect whose stacks multiply this one.
+    static int? Linked(Fighter u, Fighter v, FunctionRecord f) =>
+        !u.Detailed || f.FullCount <= 1000 ? null : u.Stacks(f.FullCount) is > 0 and var own ? own : v.Stacks(f.FullCount);
+
+    // Damage with a duration lands every second, scales with its stacks and counts as sustained damage.
+    static bool Sustained(Fighter u, FunctionRecord f) => u.Detailed && (f.FunctionType switch
+    {
+        F.Damage or F.DefIgnoreDamage or F.DurationDamage => true,
+        F.HealCharacter => f.DurationType == DurationType.TimeSecBattles,
+        _ => false
+    }) && (f.DurationType == DurationType.TimeSecBattles ||
+        f.DurationType is DurationType.TimeSec or DurationType.TimeSecVer2 or DurationType.TimeSecVer3 && f.DurationValue >= 100);
+
+    void Sustain(Fighter u, Fighter v, FunctionRecord f, int value, int stacks)
+    {
+        int id = Group(f);
+        bool running = v.Buffs.ContainsKey(id) && v.Ticking.ContainsKey(id);
+        Buff(u,v,f,value,f.FullCount > 1000 ? stacks : null);
+        if (running || !v.Buffs.ContainsKey(id)) return;
+        object chain = v.Ticking[id] = new();
+        void Tick()
+        {
+            if (v.Hp == 0 || v.Ticking.GetValueOrDefault(id) != chain) return;
+            if (!v.Buffs.TryGetValue(id, out var b)) { v.Ticking.Remove(id); return; }
+            Later(1000,Tick);
+            if (b.Row.FunctionType == F.HealCharacter)
+                Heal(b.Source,v,Percent(b.Row.FunctionStandard == FunctionStandardType.User ? b.Source.MaxHp : v.MaxHp,(int)b.Row.FunctionValue));
+            else
+                Hit(b.Source,v,b.Row.FunctionValue/10000d*b.Stacks*(1+b.Source.Stat(F.DurationDamageRatio)/10000d),CupAction.Skill,
+                    b.Row.FunctionType == F.DefIgnoreDamage,bonus:SkillCritical(b.Source),lasting:true);
+        }
+        Later(1000,Tick);
+    }
+
     static int Group(FunctionRecord f) => f.GroupId == 0 ? f.Id : f.GroupId;
     static int Percent(int basis, int value) => (int)Math.Clamp((long)basis * value / 10000, -100000000, 100000000);
     static int Attack(Fighter u) => Math.Max(1, u.Data.Attack + u.Stat(F.StatAtk) +
@@ -102,7 +136,9 @@ internal sealed partial class ChampionBattle
     {
         int id = Group(f);
         v.Buffs.TryGetValue(id, out var old);
-        int cap = StackCap(f);
+        int? linked = Linked(source,v,f);
+        int cap = linked ?? StackCap(f);
+        if (linked != null) setStacks = cap;
         int stacks = Math.Min(cap, setStacks ?? ((old?.Stacks ?? 0) + 1));
         if (stacks <= 0) { Remove(v, id); return; }
         int amount = Amount(source, v, f, value);
@@ -120,6 +156,8 @@ internal sealed partial class ChampionBattle
                 Math.Clamp(f.DurationValue * 10, 1, Limit),
             _ => Limit
         };
+        if (Sustained(source,f))
+            duration = f.DurationType == DurationType.TimeSecBattles ? Limit : duration + 1;   // the last second still counts
         if (duration < Limit) Later(duration, () => Remove(v, id, buff));
         if (f.FunctionType == F.Stun) v.Stun = Math.Max(v.Stun, now + duration);
         CupAction? log = f.FunctionType switch
@@ -139,6 +177,13 @@ internal sealed partial class ChampionBattle
     void Execute(Fighter u, FunctionRecord f, Fighter v)
     {
         int value = (int)Math.Clamp(f.FunctionValue, int.MinValue, int.MaxValue);
+        int linked = Linked(u,v,f) ?? 1;
+        if (linked == 0) return;
+        if (Sustained(u,f))
+        {
+            if ((f.FunctionType == F.HealCharacter) == (v.Side == u.Side)) Sustain(u,v,f,value,linked);
+            return;
+        }
         switch (f.FunctionType)
         {
             case F.UseCharacterSkillId:
@@ -201,7 +246,7 @@ internal sealed partial class ChampionBattle
                 if (v.Side != u.Side)
                 {
                     bool counter = f.TimingTriggerType is T.OnHurtCount or T.OnHurtRatio;
-                    Hit(u,v,value / 10000d, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage,
+                    Hit(u,v,value / 10000d * linked, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage,
                         bonus: SkillCritical(u), lasting: f.FunctionTarget != FunctionTarget.Target || f.TimingTriggerType == T.None);
                     Charge(u,1);
                 }

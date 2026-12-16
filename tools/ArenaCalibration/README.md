@@ -56,6 +56,36 @@ Winners 4 of 6, lengths 0 of 6, survivors 4 of 6, gauges 4 of 6, panels and powe
 often as forecast in the first pair but deals 2.6 to 2.8 times the damage. Its skills ask `IsCheckEnemyNikke`, which the simulation answers with "is the checked unit an
 enemy" and therefore never fulfils for effects on the unit itself. Not yet verified as the cause.
 
+## Repair after the third round
+
+Shared rules corrected from the tables, without tuning any number to the reports. The same six fights, simulated 400 times each:
+
+| Rival | Winner | Seconds (5% - median - 95%) | Client | Survivors own : rival |
+|---|---|---|---|---|
+| 校准庚 | player 100% | 10.8 - 11.2 - 12.2 | 12.0, 12.0 | 4.0 : 0 |
+| 校准辛 | player 100% | 17.0 - 19.0 - 22.2 | 23.4, 19.2 | 4.0 : 0 |
+| 校准壬 | player 100% | 19.9 - 21.7 - 24.6 | 21.8, 26.6 | 4.2 : 0 |
+
+Rounds one and two keep their results. **These fights were known while the rules were repaired, so this is no proof.** Only a new forecast with
+unseen squads can be one. Simulated fights are still short on average (medians 1 to 3 s below the client's mean).
+
+Supported by the reports, each makes the fights worse when left out:
+- `Damage` and `DefIgnoreDamage` with a duration land every second, with their stacks and `DurationDamageRatio`.
+- `IsCheckEnemyNikke` holds for everybody in the arena.
+- A delayed effect may schedule itself again. The re-entrancy guard cut volleys of ten shots down to two.
+- Conditions on `TriggerTarget` look at the unit that set the effect off. Without it survivors are wrong against 校准壬.
+- `FullCount` above 1000 names the effect whose stacks multiply this one: 116204 deals 26.7 M over the three pairs, 21.3 M without the
+  rule, 27.7 M in the client. Fight lengths alone do not favour this rule.
+
+Read from the tables only, no visible influence on the sixteen fights:
+- Effects without a trigger that another effect names do not start by themselves.
+- `KeepingType.Off` ends a permanent effect once its condition fails.
+- `IsCheckTarget` means a boss, like `OnSpawnTarget`, and never holds in the arena.
+- `HealCharacter` with `TimeSecBattles` repeats every second.
+
+`TimingTriggerStandard.FunctionTarget` needed no change: team triggers already pass on the unit concerned, and parts do not exist in the arena.
+43 kinds of effects, most of them used by a single character, are still missing.
+
 `setup.py --accounts <earlier server>` keeps the accounts of an earlier round, so nothing has to be unlocked again.
 
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.
