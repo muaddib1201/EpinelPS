@@ -35,12 +35,16 @@ internal static class ThirdRound
 
     private static int ClassDigit(CharacterClassType type) => type switch { CharacterClassType.Attacker => 1, CharacterClassType.Defender => 2, _ => 3 };
 
+    // SR and R units have fewer steps than SSR units.
+    internal static CharacterRecord Evolved(CharacterRecord first, int grade) => GameData.Instance.CharacterTable.Values
+        .Where(c => c.NameCode == first.NameCode && c.GradeCoreId >= first.GradeCoreId && c.GradeCoreId <= first.GradeCoreId + grade).MaxBy(c => c.GradeCoreId)!;
+
     internal static ChampionSlot Slot(CharacterRecord first, Spec s, int slot)
     {
         var db = GameData.Instance;
-        var row = db.CharacterTable.Values.First(c => c.NameCode == first.NameCode && c.GradeCoreId == first.GradeCoreId + s.Grade);
+        var row = Evolved(first, s.Grade);
         var weapon = db.CharacterShots[row.ShotId].WeaponType;
-        var training = new CupTraining(s.Grade, s.Skill, s.Skill, s.Skill);
+        var training = new CupTraining(row.GradeCoreId - first.GradeCoreId, s.Skill, s.Skill, s.Skill);
         var build = new CupBuild
         {
             Bond = s.Bond, Cube = s.Cube, CubeLevel = s.CubeLevel,
@@ -57,9 +61,7 @@ internal static class ThirdRound
 
     internal static string Name(CharacterRecord c) => $"{c.Id} {LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} [{c.UseBurstSkill} {GameData.Instance.CharacterShots[c.ShotId].WeaponType} {c.Class}]";
 
-    private sealed record Odds(double Win, double P5, double Median, double P95, double OwnBursts, double RivalBursts, double BothBurst, double Left, double RivalLeft);
-
-    private static Odds Try(ChampionLineup a, ChampionLineup b, int runs)
+    internal static Odds Try(ChampionLineup a, ChampionLineup b, int runs)
     {
         var fights = Enumerable.Range(0, runs).Select(i => ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, a, b)).ToArray();
         var time = fights.Select(f => f.Duration / 1000d).Order().ToArray();
@@ -179,14 +181,13 @@ internal static class ThirdRound
     }
 
     /// <summary>Reads the squads back from the finished accounts and writes down what the battle rules expect of them.</summary>
-    internal static void Forecast(User player, List<User> rivals, string file)
+    internal static void Forecast(User player, List<User> rivals, string file, int runs = 2000, bool fourth = false)
     {
-        const int runs = 2000;
         var db = GameData.Instance;
-        ChampionLineup Saved(User user, int team)
+        ChampionLineup Saved(User user, int type, int team)
         {
             var inventory = new CombatBuild.Inventory(user);
-            return new(0, null, user.UserTeams[team].Teams[0].Slots.OrderBy(s => s.Slot).Select(s =>
+            return new(0, null, user.UserTeams[type].Teams.Single(t => t.TeamNumber == team).Slots.OrderBy(s => s.Slot).Select(s =>
             {
                 var c = user.GetCharacterBySerialNumber(s.Value)!;
                 var row = db.CharacterTable[c.Tid];
@@ -195,23 +196,23 @@ internal static class ThirdRound
             }).ToList());
         }
         double[] Band(IEnumerable<double> values) { var v = values.Order().ToArray(); return [v[runs / 20], v[runs / 2], v[runs * 19 / 20]]; }
-        var own = Saved(player, 4);
         var fights = new JArray();
         for (int k = 0; k < rivals.Count; k++)
         {
-            var enemy = Saved(rivals[k], 3);
+            int team = fourth ? FourthRound.Team(k) + 1 : 1;
+            var own = Saved(player, 4, team);
+            var enemy = Saved(rivals[k], 3, 1);
             if (enemy.Slots.Any(s => s.Build!.Cube != 0)) throw new InvalidOperationException("The client ignores the opponent's cubes");
-            var results = new List<(CupReplay Fight, ChampionBattle.CupTally[] Units)>();
-            for (int i = 0; i < runs; i++)
+            var results = Enumerable.Range(0, runs).AsParallel().AsOrdered().Select(i =>
             {
                 var tallies = new ChampionBattle.CupTally[10];
-                results.Add((ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, enemy, tallies), tallies));
-            }
+                return (Fight: ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, enemy, tallies), Units: tallies);
+            }).ToList();
             double Left(CupReplay f, int side) => 5 - f.Events.Count(e => e.Kind == CupAction.Down && e.Target / 5 == side) + f.Events.Count(e => e.Kind == CupAction.Revive && e.Target / 5 == side);
             double Bursts(CupReplay f, int side) => f.Events.Count(e => e.Kind == CupAction.FullBurst && e.Source / 5 == side);
             var entry = new JObject
             {
-                ["rival"] = Rivals[k].Name, ["power"] = new JArray(own.Slots.Sum(s => s.Power), enemy.Slots.Sum(s => s.Power)),
+                ["rival"] = fourth ? FourthRound.Name(k) : Rivals[k].Name, ["team"] = team, ["heldOut"] = fourth && FourthRound.HeldOut(k), ["power"] = new JArray(own.Slots.Sum(s => s.Power), enemy.Slots.Sum(s => s.Power)),
                 ["win"] = results.Count(x => x.Fight.RedWon) / (double)runs,
                 ["seconds"] = new JArray(Band(results.Select(x => x.Fight.Duration / 1000d))),
                 ["ownLeft"] = new JArray(Band(results.Select(x => Left(x.Fight, 0)))), ["rivalLeft"] = new JArray(Band(results.Select(x => Left(x.Fight, 1)))),
@@ -232,3 +233,5 @@ internal static class ThirdRound
         File.WriteAllText(file, new JObject { ["runs"] = runs, ["bands"] = "5%, median, 95%", ["panel"] = "hp, attack, defense, power", ["fights"] = fights }.ToString());
     }
 }
+
+internal sealed record Odds(double Win, double P5, double Median, double P95, double OwnBursts, double RivalBursts, double BothBurst, double Left, double RivalLeft);

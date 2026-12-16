@@ -56,8 +56,8 @@ def main():
     p.add_argument('--publish', type=Path, required=True)
     p.add_argument('--tool', type=Path, required=True, help='ArenaCalibration.exe')
     p.add_argument('--out', type=Path, required=True)
-    p.add_argument('--round', type=int, choices=(1, 2, 3), default=1, help='2 = full bursts and all weapon types, 3 = new squads with a written forecast')
-    p.add_argument('--accounts', type=Path, help='earlier calibration server whose accounts are kept (round 3)')
+    p.add_argument('--round', type=int, choices=(1, 2, 3, 4), default=1, help='2 = full bursts and all weapon types, 3 = new squads with a written forecast, 4 = 33 rivals, needs --accounts')
+    p.add_argument('--accounts', type=Path, help='earlier calibration server whose accounts are kept (rounds 3 and 4)')
     a = p.parse_args()
     live, out = a.live.resolve(), a.out.resolve()
     if out.exists():

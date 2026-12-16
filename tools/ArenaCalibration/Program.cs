@@ -20,6 +20,8 @@ using Paseto.Builder;
 //   prepare2, verify2                           same with the second-round squads: full bursts and all six weapon types
 //   prepare3, verify3                           new squads with equipment and bursts, plus forecast.json written before anyone plays
 //            [earlier server folder]            keeps its accounts with everything already unlocked and only changes the squads
+//   prepare4, verify4                           33 rivals against three squads of the player, needs the folder of an earlier server
+//   plan4                                       searches those squads
 //   plan3, show3                                search such squads, or print one simulated fight
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
@@ -31,21 +33,22 @@ if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
 if (args.Length == 3 && args[0] == "probe") return await Probe(args[1], args[2]);
 if (args.Length == 3 && args[0] == "dump") return await Dump(args[1], args[2]);
 if (args.Length == 3 && args[0] == "plan") return await Plan(args[1], int.Parse(args[2]));
-if (args.Length == 3 && args[0] is "plan3" or "show3")
+if (args.Length == 3 && args[0] is "plan3" or "show3" or "plan4")
 {
     var planned = new GameData(args[1]);
     typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, planned);
     await GameDataInitializer.InitializeGameData(new Progress<double>());
+    if (args[0] == "plan4") return FourthRound.Plan(int.Parse(args[2]));
     return args[0] == "show3" ? ThirdRound.Show(args[2]) : ThirdRound.Plan(int.Parse(args[2]));
 }
 if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
-if (args.Length != 3 && !(args.Length == 4 && args[0] is "prepare3" or "verify3") || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3"))
+if (args.Length != 3 && !(args.Length == 4 && args[0] is "prepare3" or "verify3" or "prepare4" or "verify4") || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3" or "prepare4" or "verify4"))
 {
-    Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2|prepare3|verify3 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
+    Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2|prepare3|verify3|prepare4|verify4 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
     return 2;
 }
 
-bool second = args[0].EndsWith('2'), third = args[0].EndsWith('3');
+bool second = args[0].EndsWith('2'), third = args[0].EndsWith('3'), fourth = args[0].EndsWith('4');
 const string Email = "calibration@nikke.local", Password = "calib400";
 string output = Path.GetFullPath(args[2]);
 Directory.CreateDirectory(output);
@@ -54,6 +57,7 @@ foreach (string name in new[] { "db.json", "epinelps.db" })
 
 string save = Path.Combine(AppContext.BaseDirectory, "db.json");
 string? earlier = args.Length == 4 ? Path.GetFullPath(args[3]) : null;
+if (fourth && earlier == null) { Console.Error.WriteLine("prepare4 needs the folder of an earlier calibration server"); return 2; }
 if (earlier == null) File.WriteAllText(save, "{}");
 else
 {
@@ -95,7 +99,20 @@ User NewUser(string email, string nickname, string description)
 {
     if (earlier != null)
     {
-        var known = JsonDb.GetUser(context.SdkUsers.Single(u => u.Email == email).ID)!;
+        User known;
+        if (context.SdkUsers.SingleOrDefault(u => u.Email == email) is { } registered) known = JsonDb.GetUser(registered.ID)!;
+        else
+        {
+            // Everything is unlocked on the earlier rivals already, so a further one is a copy.
+            var model = JsonDb.GetUser(context.SdkUsers.Single(u => u.Email == "rival1@nikke.local").ID)!;
+            string hash = Convert.ToHexString(MD5.HashData(Encoding.ASCII.GetBytes(Password))).ToLowerInvariant();
+            ulong id = AccountRegistrationService.Register(context, email, hash).ID;
+            known = Newtonsoft.Json.JsonConvert.DeserializeObject<User>(Newtonsoft.Json.JsonConvert.SerializeObject(model))!;
+            known.ID = id;
+            JsonDb.Instance.Users = [.. JsonDb.Instance.Users.Where(u => u.ID != id), known];
+        }
+        // Records, ratings and attempts start afresh.
+        if (fourth) known.Arena = null;
         context.Users.Find(known.ID)!.Nickname = nickname;
         context.SaveChanges();
         known.Description = description;
@@ -105,8 +122,8 @@ User NewUser(string email, string nickname, string description)
         known.FavoriteItems.Clear();
         return known;
     }
-    string hash = Convert.ToHexString(MD5.HashData(Encoding.ASCII.GetBytes(Password))).ToLowerInvariant();
-    var account = AccountRegistrationService.Register(context, email, hash);
+    string secret = Convert.ToHexString(MD5.HashData(Encoding.ASCII.GetBytes(Password))).ToLowerInvariant();
+    var account = AccountRegistrationService.Register(context, email, secret);
     context.Users.Find(account.ID)!.Nickname = nickname;
     context.SaveChanges();
     var user = JsonDb.GetUser(account.ID)!;
@@ -117,7 +134,7 @@ User NewUser(string email, string nickname, string description)
     return user;
 }
 
-void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
+void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research, int team = 1)
 {
     foreach (var stat in db.RecycleResearchStats.Keys)
         if (research > 0) user.ResearchProgress[stat] = new RecycleRoomResearchProgress { Level = research,
@@ -127,13 +144,13 @@ void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
     int Serial(int nameCode) => user.Characters.FirstOrDefault(c => db.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode == nameCode)?.Csn ?? user.GenerateUniqueCharacterId();
     int[] serials = cast.Select(r => Serial(r.NameCode)).ToArray();
     user.Characters.RemoveAll(c => cast.Any(r => r.NameCode == db.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode));
-    user.ArenaHarmonyCubeAssignments = [];
+    if (team == 1) user.ArenaHarmonyCubeAssignments = [];
     var csns = new List<long>();
     for (int i = 0; i < 5; i++)
     {
         var (row, s) = (cast[i], specs[i]);
-        int grade = Math.Min(s.Grade, row.OriginalRare == OriginalRareType.SR ? 2 : 10);
-        var evolved = db.CharacterTable.Values.First(c => c.NameCode == row.NameCode && c.GradeCoreId == row.GradeCoreId + grade);
+        var evolved = ThirdRound.Evolved(row, s.Grade);
+        int grade = evolved.GradeCoreId - row.GradeCoreId;
         var unit = new CharacterModel { Csn = serials[i], Tid = evolved.Id, Grade = grade, Level = 400,
             Skill1Lvl = s.Skill, Skill2Lvl = s.Skill, UltimateLevel = s.Skill };
         user.Characters.Add(unit);
@@ -164,6 +181,12 @@ void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
                     f.FavoriteRare == (s.Collection == Collection.R ? FavoriteItemRare.R : FavoriteItemRare.SR));
             user.FavoriteItems.Add(new NetUserFavoriteItemData { FavoriteItemId = user.GenerateUniqueItemId(), Tid = item.Id, Csn = unit.Csn, Lv = s.CollectionLevel });
         }
+    }
+    if (team > 1)
+    {
+        // Only the attack formation has several pages.
+        user.UserTeams[4].Teams.Add(new NetTeamData { TeamNumber = team, Slots = { csns.Select((csn, i) => new NetTeamSlot { Slot = i + 1, Value = csn }) } });
+        return;
     }
     foreach (int type in new[] { 3, 4 })
         user.UserTeams[type] = new NetUserTeamData { Type = type, LastContentsTeamNumber = 1, Teams = { new NetTeamData { TeamNumber = 1,
@@ -203,16 +226,24 @@ if (third)
     opponents = ThirdRound.Rivals.Select(x => (x.Name, x.Note, x.Specs, 0)).ToArray();
 }
 
+if (fourth)
+{
+    cast = Rows(FourthRound.OwnIds[0]);
+    own = FourthRound.Own[0];
+    opponents = Enumerable.Range(0, FourthRound.RivalIds.Length).Select(k => (FourthRound.Name(k), "", FourthRound.Specs(k), 0)).ToArray();
+}
+
 var player = NewUser(Email, "校准员", "竞技场校准专用");
 if (earlier == null) AdminCommands.AddAllCharacters(player);
 foreach (var c in player.Characters) c.Level = 400;
-Upgrade(player, cast, own, second || third ? 0 : 20);
+Upgrade(player, cast, own, second || third || fourth ? 0 : 20);
+if (fourth) for (int t = 1; t < FourthRound.Teams; t++) Upgrade(player, Rows(FourthRound.OwnIds[t]), FourthRound.Own[t], 0, t + 1);
 player.Currency[(CurrencyType)6001] = 50;
 var rivals = new List<User>();
 foreach (var o in opponents)
 {
     var user = NewUser($"rival{rivals.Count + 1}@nikke.local", o.Name, o.Note);
-    Upgrade(user, second ? Rows(secondRivals[rivals.Count]) : third ? Rows(ThirdRound.RivalIds[rivals.Count]) : cast, o.Specs, o.Research);
+    Upgrade(user, second ? Rows(secondRivals[rivals.Count]) : third ? Rows(ThirdRound.RivalIds[rivals.Count]) : fourth ? Rows(FourthRound.RivalIds[rivals.Count]) : cast, o.Specs, o.Research);
     rivals.Add(user);
 }
 
@@ -250,14 +281,16 @@ void Balance(User user, long goal)
     }
 }
 // Third-round squads differ by a few percent, far from the first penalty step, and keep their planned skill levels.
-long target = third ? Power(player) : rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest; return Power(u); });
-if (!third) foreach (var u in rivals.Append(player)) Balance(u, target);
+long target = third || fourth ? Power(player) : rivals.Append(player).Max(u => { foreach (var c in u.Characters) c.Skill1Lvl = c.Skill2Lvl = c.UltimateLevel = lowest; return Power(u); });
+if (!third && !fourth) foreach (var u in rivals.Append(player)) Balance(u, target);
 foreach (var u in rivals.Append(player))
     Console.WriteLine($"{context.Users.Find(u.ID)!.Nickname}: power {Power(u)} ({(Power(u) - target) * 100.0 / target:+0.00;-0.00}%), skills " +
         string.Join(" ", u.UserTeams[3].Teams[0].Slots.Select(s => u.GetCharacterBySerialNumber(s.Value)!).Select(c => $"{c.Skill1Lvl}/{c.Skill2Lvl}/{c.UltimateLevel}")));
 Console.WriteLine("squad: " + string.Join(", ", cast.Select(c => $"{LocaleNameResolver.Resolve(c.NameLocalkey, "zh") ?? c.NameLocalkey} ({c.Id})")));
 JsonDb.Save();
-if (third) ThirdRound.Forecast(player, rivals, Path.Combine(output, "forecast.json"));
+if (third || fourth) ThirdRound.Forecast(player, rivals, Path.Combine(output, "forecast.json"), fourth: fourth);
+if (fourth) JsonDb.Instance.Arena = null;
+if (fourth) JsonDb.Save();
 
 if (args[0].StartsWith("verify"))
 {
@@ -274,9 +307,14 @@ if (args[0].StartsWith("verify"))
         }
     }
     var listed = Call(s => s.Enemies()).List2.Select(r => (ulong)r.User.User.Usn).ToHashSet();
-    if (!listed.SetEquals(rivals.Select(r => r.ID))) throw new Exception($"Arena lists {listed.Count} rivals");
-    foreach (var rival in rivals)
+    if (fourth ? listed.Count != 3 : !listed.SetEquals(rivals.Select(r => r.ID))) throw new Exception($"Arena lists {listed.Count} rivals");
+    for (int k = 0; k < rivals.Count; k++)
     {
+        var rival = rivals[k];
+        int team = fourth ? FourthRound.Team(k) + 1 : 1;
+        // The whole session as it will be played: whoever is listed first is fought, without refreshing in between.
+        if (fourth && Call(s => s.Enemies()).List2 is var page && (page.Count != 3 || (ulong)page[0].User.User.Usn != rival.ID))
+            throw new Exception($"Rival {k + 1} is not listed first");
         var start = Call(s => s.Start(new ReqArenaStart { EnemyUsn = (long)rival.ID }));
         NetAntiCheatCharacter Reported(User u, long csn, int slot)
         {
@@ -285,14 +323,14 @@ if (args[0].StartsWith("verify"))
                 CharacterSpec = new() { Level = c.Level, Combat = 1 } };
         }
         var report = new NetAntiCheatArenaBattleData();
-        report.Characters.AddRange(player.UserTeams[4].Teams[0].Slots.Select(s => Reported(player, s.Value, s.Slot)));
+        report.Characters.AddRange(player.UserTeams[4].Teams[team - 1].Slots.Select(s => Reported(player, s.Value, s.Slot)));
         report.EnemyCharacters.AddRange(start.Enemy.Character.Select(c => Reported(rival, c.Character.Default.Csn, c.Slot)));
-        Call(s => s.Result(new ReqArenaResult { EnemyUsn = (long)rival.ID, TeamNumber = 1, IsWin = true, AntiCheatBattleData = report }));
+        Call(s => s.Result(new ReqArenaResult { EnemyUsn = (long)rival.ID, TeamNumber = team, IsWin = k % 2 == 0, AntiCheatBattleData = report }));
     }
     int complete = Directory.GetFiles(reports, "*.json").Count(f => JObject.Parse(File.ReadAllText(f))["units"]!.Count(u => u["predicted"] != null) == 10);
-    if (complete != 3) throw new Exception($"Only {complete} complete reports");
+    if (complete != rivals.Count) throw new Exception($"Only {complete} complete reports");
     Compare(reports);
-    Console.WriteLine("PASS: three rivals listed and three complete reports saved");
+    Console.WriteLine($"PASS: {complete} rivals fought in order, complete reports saved, tickets left {player.Currency[(CurrencyType)6001]}");
     return 0;
 }
 

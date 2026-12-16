@@ -18,6 +18,17 @@ internal static class ArenaCalibration
     internal const string Variable = "NIKKE_ARENA_CALIBRATION";
     private static readonly JsonFormatter Json = new(JsonFormatter.Settings.Default.WithFormatDefaultValues(false));
 
+    internal static bool Active => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable));
+
+    /// <summary>The next three rivals in the order they were set up, those fought least first, so nobody is missed or repeated.</summary>
+    internal static User[] Rivals(User user, IEnumerable<User> rivals)
+    {
+        var order = JsonDb.Instance.Users.Select((u, i) => (u.ID, i)).ToDictionary(x => x.ID, x => x.i);
+        var fought = user.Arena!.RookieRecords.Select(NetRookieArenaRecordData.Parser.ParseFrom).Where(r => r.IsAttack)
+            .CountBy(r => (ulong)r.User.Usn).ToDictionary(x => x.Key, x => x.Value);
+        return rivals.OrderBy(u => fought.GetValueOrDefault(u.ID)).ThenBy(u => order[u.ID]).Take(3).ToArray();
+    }
+
     internal static void Record(User user, ArenaBattle battle, ReqArenaResult req, DateTime now)
     {
         string? folder = Environment.GetEnvironmentVariable(Variable);

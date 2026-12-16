@@ -86,6 +86,21 @@ Read from the tables only, no visible influence on the sixteen fights:
 `TimingTriggerStandard.FunctionTarget` needed no change: team triggers already pass on the unit concerned, and parts do not exist in the arena.
 43 kinds of effects, most of them used by a single character, are still missing.
 
+## Fourth round: 33 fights in one session
+
+`ArenaCalibration plan4 <StaticData.pack> <seed>` deals 180 different characters to three squads of the player and 33 rivals,
+`setup.py --round 4 --accounts <earlier server>` builds the server. The player's attack formation holds the three squads on pages 1 to 3; a rival's
+name says which page meets it. While reports are collected the arena lists the rivals fought least, in order, so nobody is missed.
+
+`forecast-round4.json` was committed before the fights (2000 simulated fights each, total power within 4%, the penalty starts at 15.4%).
+Every third fight is **held out** (11 fights, 6 predicted wins, none of them closer than 96%). Rules fixed in advance:
+1. All 33 forecasts are scored once as they stand. That is the honest result of the rules as repaired after round three.
+2. Only the other 22 fights may be examined to correct rules. Of the held-out fights nothing but the winner is compared until the corrections are finished.
+3. The rules pass when at least 10 of the 11 held-out winners are right. Lengths and survivors are reported but do not decide.
+4. If they miss, or if only looking at the held-out fights could explain why, the old rules stay.
+
+Limits: squads are dealt at random and were exchanged until the held-out winners were clear, so even fights are underrepresented.
+
 `setup.py --accounts <earlier server>` keeps the accounts of an earlier round, so nothing has to be unlocked again.
 
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.

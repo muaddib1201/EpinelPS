@@ -68,6 +68,7 @@ internal sealed partial class ArenaService
         int ownIndex = participants.FindIndex(u => u.ID == user.ID);
         var rivals = participants.Where(u => u.ID != user.ID).ToArray();
         if (rivals.Length == 0) return [];
+        if (ArenaCalibration.Active) return ArenaCalibration.Rivals(user, rivals);
 
         long cursor = Math.Max(0, Own.RookieRefresh);
         Own.RookieRefresh = cursor == long.MaxValue ? 0 : cursor + 1;
