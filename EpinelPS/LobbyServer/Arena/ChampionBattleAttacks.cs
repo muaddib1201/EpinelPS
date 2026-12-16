@@ -78,14 +78,19 @@ internal sealed partial class ChampionBattle
         {
             var x = units[(1-u.Side)*5 + (reverse ? 4-i : i)];
             if (x.Hp == 0) continue;
-            if (x.Decoy > 0 || x.Has(F.Attention)) return x;
-            if (x.Has(F.Hide)) hidden ??= x;
+            if (x.Decoy > 0 && !u.Detailed || x.Has(F.Attention)) return x;
+            // Weapons pass over a unit while its decoy stands. Only one that was in their sights when the decoy
+            // appeared stays there, and the decoy takes the shots.
+            if (x.Has(F.Hide) || u.Detailed && x.Decoy > 0 && x != u.Aim) hidden ??= x;
             else best ??= x;
         }
-        return best ?? hidden;
+        return u.Aim = best ?? hidden;
     }
 
     bool Hidden(Fighter v) => v.HiddenFrom <= now && v.HiddenUntil > now && (now - v.HiddenFrom) % v.HideEvery < v.HideFor;
+
+    // While effects of a shot that struck a cover resolve: the unit behind it.
+    Fighter? coverStruck;
 
     void Fire(Fighter u)
     {
@@ -117,7 +122,7 @@ internal sealed partial class ChampionBattle
         u.Tally.Shots++;
         if (!u.Detailed || !u.Has(F.Uncoverable)) u.Ammo = Math.Max(0,u.Ammo-1);
         int pellets = Math.Clamp(s.ShotCount + u.Stat(F.StatShotCount),1,30);
-        // Twin guns list the damage of one barrel and fire both. The burst energy in the table is for the pair.
+        // Twin guns list the damage and the burst energy of one barrel and fire both for one round.
         int barrels = u.Detailed ? Math.Max(1,s.MuzzleCount) : 1;
         double ratio = (u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d;
         if (charged)
@@ -131,6 +136,9 @@ internal sealed partial class ChampionBattle
         bool crit = !u.Detailed && Critical();
         if (crit) ratio *= critical;
         bool pierce = s.Penetration > 0 || u.Has(F.StatPenetration);
+        // The number is how far a shot goes on: with 50 every one also reached the cover behind a standing target,
+        // with 10 none did. Nothing in between has been measured.
+        bool deep = u.Detailed && s.Penetration + u.Stat(F.StatPenetration) >= 50;
         int radius = 0;
         if (s.WeaponType == W.RL)
         {
@@ -138,6 +146,7 @@ internal sealed partial class ChampionBattle
             radius = range >= 750 ? 2 : range >= 400 ? 1 : 0;
         }
         int contacts = 0;
+        List<(Fighter Unit,bool Cover)> touched = [];
         for (int offset = -radius; offset <= radius; offset++)
         {
             int i = v.Index + offset;
@@ -149,7 +158,10 @@ internal sealed partial class ChampionBattle
                 // An explosion reaches the cover and the barrier as well as the unit, standing or not.
                 bool blast = s.WeaponType == W.RL;
                 if (blast && x.Shield > 0) contacts++;
-                if (x.Cover > 0 && (blast || pierce && Hidden(x))) contacts++;
+                if (x.Cover > 0 && (blast || deep || pierce && Hidden(x))) contacts++;
+                bool down = x.Cover > 0 && Hidden(x);
+                if (x.Cover > 0 && (blast || deep || down)) touched.Add((x,true));
+                if (blast || pierce || !down) touched.Add((x,false));
                 // Every pellet rolls its own critical hit. Critical and range bonuses add up.
                 double range = s.WeaponType == W.SG ? .3 : 0;
                 for (int p = 0; p < pellets * barrels && x.Hp > 0 && u.Hp > 0; p++)
@@ -157,7 +169,7 @@ internal sealed partial class ChampionBattle
                     bool critPellet = Critical();
                     crit |= critPellet;
                     Hit(u,x,ratio/pellets,critPellet ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),
-                        1,range+(critPellet ? critical-1 : 0),blast || pierce,blast:blast);
+                        1,range+(critPellet ? critical-1 : 0),blast || pierce,blast:blast,deep:deep);
                 }
                 continue;
             }
@@ -170,7 +182,7 @@ internal sealed partial class ChampionBattle
             }
             Hit(u,x,ratio,crit ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),pellets);
         }
-        Charge(u,contacts);
+        Charge(u,contacts * barrels);
         if (u.Hp == 0) return;
         Trigger(u,T.OnUseAmmo,v);
         TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
@@ -178,7 +190,19 @@ internal sealed partial class ChampionBattle
         Trigger(u,T.OnHitNum,v,count:pellets * barrels);
         if (crit) Trigger(u,T.OnCriticalHitNum,v);
         if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets * barrels);
-        if (charged)
+        if (charged && u.Detailed)
+        {
+            // Everything the shot touched answers on its own, covers included: two launchers dealt more than
+            // one answer per shot, or one per unit, could explain, and covers took hits of that size.
+            foreach (var (x,onCover) in touched)
+            {
+                coverStruck = onCover ? x : null;
+                Trigger(u,T.OnFullChargeHit,x);
+                Trigger(u,T.OnFullChargeHitNum,x);
+            }
+            coverStruck = null;
+        }
+        else if (charged)
         {
             Trigger(u,T.OnFullChargeHit,v);
             Trigger(u,T.OnFullChargeHitNum,v);
@@ -249,8 +273,9 @@ internal sealed partial class ChampionBattle
     }
 
     // lasting: reaches the unit itself even while it is down behind its cover. blast: hits both, always.
+    // deep: passes through the unit into its cover.
     // bonus: critical and range bonuses, which add to the full burst bonus instead of multiplying with it.
-    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false)
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false, bool deep = false)
     {
         if (u.Detailed && v.Hp > 0 && ratio > 0)
         {
@@ -260,7 +285,7 @@ internal sealed partial class ChampionBattle
                 u.Tally.Hits++;
                 if (kind == CupAction.Critical) u.Tally.Crits++;
             }
-            if ((blast || Hidden(v)) && v.Cover > 0 && !lasting)
+            if ((blast || deep || Hidden(v)) && v.Cover > 0 && !lasting)
             {
                 double full = teams[u.Side].Step == 4 ? .5 + u.Stat(F.FullBurstDamage)/10000d : 0;
                 double scale = 1 + bonus + full;
@@ -287,6 +312,7 @@ internal sealed partial class ChampionBattle
         else if (burst) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
         if (normal && (u.Has(F.StatPenetration) || u.Shot.Penetration > 0))
             damage *= 1+u.Stat(F.PenetrationDamage)/10000d;
+        if (normal && u.Detailed && u.Shot.WeaponType == W.RL) damage *= 1+u.Stat(F.ProjectileExplosionDamage)/10000d;
         if (ignore) damage *= 1+u.Stat(F.DefIgnoreDamageRatio)/10000d;
         if (normal) damage *= 1+u.Stat(F.NormalDamageRatioChange)/10000d;
         int element = u.Row.ElementId.FirstOrDefault()/100000;
@@ -337,21 +363,31 @@ internal sealed partial class ChampionBattle
         if (v.Hp == 0 || v.Has(F.ImmuneDamage)) return;
         int before = HpRatio(v);
         amount = Math.Min(amount, v.Hp - (v.Has(F.Immortal) ? 1 : 0));
-        if (amount <= 0) return;
+        // Hits on an immortal unit with nothing left to lose still count as hits.
+        if (amount <= 0 && !(u.Detailed && v.Has(F.Immortal))) return;
         v.Hp -= amount;
         v.Tally.BodyHits++;
         v.Tally.BodyDamage += amount;
         Log(kind,u,v,amount);
         if (v.Marker != null && v.MarkedUntil > now) v.MarkDamage = Math.Min(v.MarkLimit,v.MarkDamage + amount);
         if (u.Has(F.DrainHpBuff)) Heal(u,u,Percent(amount,u.Stat(F.DrainHpBuff)));
+        // "On death: immortal" keeps the unit fighting on its last health point. It falls, and allies that answer
+        // a death act, only after that: in four client fights it had lost its health and all healing to the point.
+        bool asked = u.Detailed && v.Hp == 0;
+        if (asked)
+        {
+            Trigger(v,T.OnDead,u);
+            if (v.Has(F.Immortal)) v.Hp = 1;
+        }
         if (v.Hp == 0)
         {
             teams[v.Side].Alive--;
             Log(CupAction.Down,u,v);
             Detonate(v);
-            Trigger(v,T.OnDead,u);
-            TeamTrigger(0,T.OnNikkeDead,v);
-            TeamTrigger(1,T.OnNikkeDead,v);
+            if (!asked) Trigger(v,T.OnDead,u);
+            // Only the own squad's losses count: revivals still came after enemies had fallen first.
+            if (!u.Detailed || v.Side == 0) TeamTrigger(0,T.OnNikkeDead,v);
+            if (!u.Detailed || v.Side == 1) TeamTrigger(1,T.OnNikkeDead,v);
             TeamTrigger(u.Side,T.OnEnemyDead,v);
             Trigger(u,T.OnKillRatio,v);
             return;

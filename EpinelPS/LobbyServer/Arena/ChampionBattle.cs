@@ -59,6 +59,8 @@ internal sealed partial class ChampionBattle
         public int MarkedUntil, MarkLimit, MarkDamage;
         public CharacterSkillRecord? LockOn, Swap;
         public Fighter? Focus;
+        // Last target of the weapon in slot order.
+        public Fighter? Aim;
         public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
@@ -205,6 +207,8 @@ internal sealed partial class ChampionBattle
     {
         foreach (var u in units)
             foreach (var f in u.Upgrades) ApplyUpgrade(u, f);
+        // Weapons are aimed before the first effects, decoys included, appear.
+        foreach (var u in units) if (u.Detailed) Target(u);
         foreach (var u in units) Trigger(u, T.OnStart);
         foreach (var u in units)
         {

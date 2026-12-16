@@ -242,6 +242,12 @@ internal sealed partial class ChampionBattle
                 if (v.Cover > 0 || f.FunctionType == F.CoverResurrection)
                     v.Cover = Math.Clamp(v.Cover+Percent(v.MaxCover,value),0,v.MaxCover);
                 break;
+            case F.ProjectileExplosionDamage when u.Detailed: Buff(u,v,f,value); break;
+            case F.Damage or F.DefIgnoreDamage when coverStruck == v && v.Side != u.Side:
+                if (v.Cover > 0)
+                    HitCover(u,v,Math.Max(1,Attack(u)-v.CoverDefense)*value/10000d*linked*
+                        (1+SkillCritical(u)+(teams[u.Side].Step == 4 ? .5+u.Stat(F.FullBurstDamage)/10000d : 0)));
+                break;
             case F.Damage: case F.DefIgnoreDamage: case F.ProjectileExplosionDamage: case F.ProjectileDamage:
                 if (v.Side != u.Side)
                 {
@@ -259,7 +265,9 @@ internal sealed partial class ChampionBattle
                 if (teams[v.Side].Step == 0)
                 {
                     var team = teams[v.Side];
+                    int held = team.Energy;
                     team.Energy = Math.Clamp(team.Energy + Percent(Gauge,value), 0, Gauge);
+                    v.Tally.Energy += team.Energy - held;
                     Log(CupAction.Gauge,u,v,team.Energy / 100);
                 }
                 break;

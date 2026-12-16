@@ -101,6 +101,26 @@ Every third fight is **held out** (11 fights, 6 predicted wins, none of them clo
 
 Limits: squads are dealt at random and were exchanged until the held-out winners were clear, so even fights are underrepresented.
 
+### What the fourth round showed
+
+All 33 reports arrived, with every panel exact. Rivals 12 to 15 were fought with page 1 instead of page 2; their forecasts were computed again
+with the same frozen rules for the squads that really met. **The frozen forecast named 23 of 33 winners, 9 of the 11 held out: not passed.**
+While recomputing, the lengths and survivors of the held-out fights 12 and 15 were seen by mistake. They were not used.
+
+Corrections so far come from the 22 open fights only. They now give 18 of 22 winners (14 before), a mean length error of 17% (33% before) and
+17 lengths inside the simulated band (7 before). All 16 fights of rounds one to three keep their winners and lengths. **These fights were known
+while the rules were corrected, so this is no proof**; the held-out fights have not been compared again.
+- Skills that last for the battle carry no length. A decoy of that kind used to vanish at once.
+- Weapons pass over a unit while its decoy stands, unless they were aimed at it when the decoy appeared.
+- Twin guns charge burst energy for each barrel. Ammunition counters still count rounds.
+- `StatPenetration` of 50 or more carries every shot into the cover behind a standing target; 10 does not. Nothing between is measured.
+- `Immortal` on death: the unit fights on with one health point and falls, and is revived, only afterwards.
+- `OnNikkeDead` counts the own squad only.
+- `OnFullChargeHit` and `OnFullChargeHitNum` answer for everything a shot touched, covers included.
+- `ProjectileExplosionDamage` and `ShareDamageIncrease` are bonuses; `InstantArea` reaches its target and the neighbours (tables only).
+
+Still wrong: rivals 13, 17 and 25 with fights that differ, and 8, which hangs on 5% healing rolls (44%). Rival 25 needs the sticky projectiles of 201604.
+
 `setup.py --accounts <earlier server>` keeps the accounts of an earlier round, so nothing has to be unlocked again.
 
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.

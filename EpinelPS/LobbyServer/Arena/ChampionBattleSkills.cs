@@ -147,11 +147,16 @@ internal sealed partial class ChampionBattle
         };
         var targets = Select(u, skill, focus,count);
         var main = targets.FirstOrDefault();
+        // An area skill reaches its target and the units next to it.
+        if (u.Detailed && type == K.InstantArea && main != null)
+            targets = targets.Where(x => Math.Abs(x.Index-main.Index) <= 1).ToArray();
         Effects(skill.BeforeUseFunctionIdList,main);
-        int length = Math.Clamp(skill.DurationValue * 10, 1, Limit);
+        // Skills that last for the battle carry no length of their own.
+        int length = u.Detailed && skill.DurationType == DurationType.Battles ? Limit : Math.Clamp(skill.DurationValue * 10, 1, Limit);
         bool shared = skill.BeforeUseFunctionIdList.Concat(skill.BeforeHurtFunctionIdList).Any(id =>
             GameData.Instance.FunctionRecords.GetValueOrDefault(id)?.FunctionType == F.DamageShareInstant);
         double ratio = V(0)/10000d;
+        if (u.Detailed && shared) ratio *= 1+u.Stat(F.ShareDamageIncrease)/10000d;
         if (burst && type == K.InstantNumber && count == 1) ratio *= 1+u.Stat(F.SingleBurstDamage)/10000d;
         if (burst && type is K.InstantAll or K.InstantAllParts) ratio *= 1+u.Stat(F.InstantAllBurstDamage)/10000d;
         bool ignore = u.Has(F.DefIgnoreSkillDamageInstant);
