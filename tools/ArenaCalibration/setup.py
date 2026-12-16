@@ -57,6 +57,7 @@ def main():
     p.add_argument('--tool', type=Path, required=True, help='ArenaCalibration.exe')
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--round', type=int, choices=(1, 2, 3), default=1, help='2 = full bursts and all weapon types, 3 = new squads with a written forecast')
+    p.add_argument('--accounts', type=Path, help='earlier calibration server whose accounts are kept (round 3)')
     a = p.parse_args()
     live, out = a.live.resolve(), a.out.resolve()
     if out.exists():
@@ -75,7 +76,7 @@ def main():
     if not pack.is_file():
         sys.exit(f'Missing static data pack {pack}')
     with (out / 'setup.log').open('w', encoding='utf-8') as log:
-        subprocess.run([str(a.tool.resolve()), 'prepare' if a.round == 1 else f'prepare{a.round}', str(pack), str(out)], check=True, stdout=log, stderr=subprocess.STDOUT)
+        subprocess.run([str(a.tool.resolve()), 'prepare' if a.round == 1 else f'prepare{a.round}', str(pack), str(out)] + ([str(a.accounts.resolve())] if a.accounts else []), check=True, stdout=log, stderr=subprocess.STDOUT)
     (out / 'start-calibration.cmd').write_text(START, encoding='ascii', newline='\r\n')
     for name in ('db.json', 'epinelps.db', 'EpinelPS.exe', 'site.pfx'):
         if not (out / name).is_file():

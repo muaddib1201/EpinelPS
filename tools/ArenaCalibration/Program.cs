@@ -19,6 +19,7 @@ using Paseto.Builder;
 //   prepare <StaticData.pack> <output folder>   new accounts, writes db.json and epinelps.db
 //   prepare2, verify2                           same with the second-round squads: full bursts and all six weapon types
 //   prepare3, verify3                           new squads with equipment and bursts, plus forecast.json written before anyone plays
+//            [earlier server folder]            keeps its accounts with everything already unlocked and only changes the squads
 //   plan3, show3                                search such squads, or print one simulated fight
 //   verify  <StaticData.pack> <output folder>   same, then plays one synthetic report through the arena service
 //   compare <report folder>                     predicted against reported panel stats
@@ -38,7 +39,7 @@ if (args.Length == 3 && args[0] is "plan3" or "show3")
     return args[0] == "show3" ? ThirdRound.Show(args[2]) : ThirdRound.Plan(int.Parse(args[2]));
 }
 if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
-if (args.Length != 3 || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3"))
+if (args.Length != 3 && !(args.Length == 4 && args[0] is "prepare3" or "verify3") || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3"))
 {
     Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2|prepare3|verify3 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
     return 2;
@@ -52,7 +53,15 @@ foreach (string name in new[] { "db.json", "epinelps.db" })
     if (File.Exists(Path.Combine(output, name))) throw new InvalidOperationException($"{name} already exists in {output}");
 
 string save = Path.Combine(AppContext.BaseDirectory, "db.json");
-File.WriteAllText(save, "{}");
+string? earlier = args.Length == 4 ? Path.GetFullPath(args[3]) : null;
+if (earlier == null) File.WriteAllText(save, "{}");
+else
+{
+    // Copies only: the earlier server stays as it was. Its database may still have a write-ahead log.
+    File.Copy(Path.Combine(earlier, "db.json"), save, true);
+    foreach (string name in new[] { "epinelps.db", "epinelps.db-wal" })
+        if (File.Exists(Path.Combine(earlier, name))) File.Copy(Path.Combine(earlier, name), Path.Combine(output, name));
+}
 var db = new GameData(args[1]);
 typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, db);
 await GameDataInitializer.InitializeGameData(new Progress<double>());
@@ -84,6 +93,18 @@ Find("SR unit", c => c.OriginalRare == OriginalRareType.SR && c.Class == Charact
 
 User NewUser(string email, string nickname, string description)
 {
+    if (earlier != null)
+    {
+        var known = JsonDb.GetUser(context.SdkUsers.Single(u => u.Email == email).ID)!;
+        context.Users.Find(known.ID)!.Nickname = nickname;
+        context.SaveChanges();
+        known.Description = description;
+        // Take off whatever the last round put on.
+        known.Items.RemoveAll(i => i.Csn > 0 || i.CsnList is { Count: > 0 });
+        known.EquipmentAwakenings.Clear();
+        known.FavoriteItems.Clear();
+        return known;
+    }
     string hash = Convert.ToHexString(MD5.HashData(Encoding.ASCII.GetBytes(Password))).ToLowerInvariant();
     var account = AccountRegistrationService.Register(context, email, hash);
     context.Users.Find(account.ID)!.Nickname = nickname;
@@ -102,6 +123,9 @@ void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
         if (research > 0) user.ResearchProgress[stat] = new RecycleRoomResearchProgress { Level = research,
             Hp = db.RecycleResearchStats[stat].Hp * research, Attack = db.RecycleResearchStats[stat].Attack * research, Defense = db.RecycleResearchStats[stat].Defence * research };
     // Keep only the five test units so nothing else can slip into a team.
+    // A replaced unit passes on its serial number, so other teams that use it stay valid.
+    int Serial(int nameCode) => user.Characters.FirstOrDefault(c => db.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode == nameCode)?.Csn ?? user.GenerateUniqueCharacterId();
+    int[] serials = cast.Select(r => Serial(r.NameCode)).ToArray();
     user.Characters.RemoveAll(c => cast.Any(r => r.NameCode == db.CharacterTable.GetValueOrDefault(c.Tid)?.NameCode));
     user.ArenaHarmonyCubeAssignments = [];
     var csns = new List<long>();
@@ -110,7 +134,7 @@ void Upgrade(User user, List<CharacterRecord> cast, Spec[] specs, int research)
         var (row, s) = (cast[i], specs[i]);
         int grade = Math.Min(s.Grade, row.OriginalRare == OriginalRareType.SR ? 2 : 10);
         var evolved = db.CharacterTable.Values.First(c => c.NameCode == row.NameCode && c.GradeCoreId == row.GradeCoreId + grade);
-        var unit = new CharacterModel { Csn = user.GenerateUniqueCharacterId(), Tid = evolved.Id, Grade = grade, Level = 400,
+        var unit = new CharacterModel { Csn = serials[i], Tid = evolved.Id, Grade = grade, Level = 400,
             Skill1Lvl = s.Skill, Skill2Lvl = s.Skill, UltimateLevel = s.Skill };
         user.Characters.Add(unit);
         csns.Add(unit.Csn);
@@ -180,7 +204,7 @@ if (third)
 }
 
 var player = NewUser(Email, "校准员", "竞技场校准专用");
-AdminCommands.AddAllCharacters(player);
+if (earlier == null) AdminCommands.AddAllCharacters(player);
 foreach (var c in player.Characters) c.Level = 400;
 Upgrade(player, cast, own, second || third ? 0 : 20);
 player.Currency[(CurrencyType)6001] = 50;

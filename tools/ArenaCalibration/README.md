@@ -44,6 +44,20 @@ Each rival is fought twice. The rules pass when all six winners match, at least 
 on both sides, survivors differ by at most one, and the player's side reaches exactly the forecast number of full bursts. Damage and shots
 per unit are compared as well but only tell where a deviation comes from. Anything else is a miss, whatever the explanation.
 
+**Result (2026-12-17): the forecast failed.** The rules stay switched off.
+
+| Rival | Winner | Seconds | Survivors own : rival | Own full gauges |
+|---|---|---|---|---|
+| 校准庚 | player, player (right) | 12.0, 12.0 (too long) | 4 : 0, 4 : 0 (right) | 1, 1 (right) |
+| 校准辛 | player, player (**wrong**) | 23.4, 19.2 (too long) | 4 : 0, 4 : 0 (**wrong**) | 2 (**wrong**), 1 (right) |
+| 校准壬 | player, player (right) | 21.8, 26.6 (too long) | 4 : 0, 4 : 0 (right) | 1 (**wrong**), 2 (right) |
+
+Winners 4 of 6, lengths 0 of 6, survivors 4 of 6, gauges 4 of 6, panels and power 60 of 60. Largest deviation: 116204 fires about as
+often as forecast in the first pair but deals 2.6 to 2.8 times the damage. Its skills ask `IsCheckEnemyNikke`, which the simulation answers with "is the checked unit an
+enemy" and therefore never fulfils for effects on the unit itself. Not yet verified as the cause.
+
+`setup.py --accounts <earlier server>` keeps the accounts of an earlier round, so nothing has to be unlocked again.
+
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.
 
 Once a round with new squads has been predicted correctly, set `ChampionBattle.SeasonRules` to `BuildRules` so that new seasons use full upgrades.
