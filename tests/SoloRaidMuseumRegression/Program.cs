@@ -58,7 +58,7 @@ await Test("empty stages retain mission slots and the viewer without invented co
     foreach (var stage in stages)
     {
         var board = await History(self, stage.GroupId, stage.Id);
-        Check(board.TotalUserCount == 0 && board.RankerRankingList.All(Vacant), "phantom entrant");
+        Check(board.TotalUserCount == 0 && board.RankerRankingList.All(row => Vacant(stage.Id, row)), "phantom entrant");
         Check(board.UserRanking is { Ranking: 0, Damage: 0 } && board.UserRanking.CurrentUserData.Nickname == "MuseumSelf",
             "an unplayed stage lost its personal row");
         var missions = await Send<ResGetSoloRaidMuseumMission>(self, "/soloraidmuseum/get/mission",
@@ -95,7 +95,7 @@ await Test("Reaper ranks the fifth team settlement and both ranking rows decode 
     var privateRow = board.UserRanking;
     Check(board.TotalUserCount == 1 && publicRow.PastUserData.Nickname == "MuseumSelf" &&
         publicRow.CurrentUserData.Usn == (long)self && privateRow.Ranking == 1, "local winner missing");
-    Check(board.RankerRankingList.Where(r => r.Ranking != 1).All(Vacant), "unreached tiers populated");
+    Check(board.RankerRankingList.Where(r => r.Ranking != 1).All(row => Vacant(301, row)), "unreached tiers populated");
     Check(publicRow.Damage == privateRow.Damage && privateRow.Damage - reaperHp == reaperDamage, "Reaper HP mismatch");
     var own = await Send<ResGetSoloRaidMuseumMyPastSquad>(self, "/soloraidmuseum/get/mypastsquad",
         new ReqGetSoloRaidMuseumMyPastSquad { StageId = 301 });
@@ -130,7 +130,7 @@ await Test("stage preview can read group 3 with one finisher on 301 and empty bo
                 Check(row.PastUserData!.Usn == (long)self && row.CurrentUserData!.Usn == (long)self &&
                     row.Damage == reaperDamage + reaperHp, "the settled winner changed");
             else
-                Check(Vacant(row), $"stage {id} rank {row.Ranking} has an invented profile or damage");
+                Check(Vacant(id, row), $"stage {id} rank {row.Ranking} has an invented profile or damage");
         }
         Check((await Squad(other, id, 0)).SquadList.Count == 0, $"stage {id} exposed a team for an empty slot");
     }
@@ -148,7 +148,7 @@ await Test("vacant rank slots do not award missions or count the ranking HP offs
     var owner = State().Users.Single(u => u.ID == other);
     owner.SoloRaidMuseumData[stage.Id] = new() { StageId = stage.Id, Challenge = new() { BestDamage = threshold - 1 } };
     var board = await History(other, stage.GroupId, stage.Id);
-    Check(Vacant(board.RankerRankingList.Single(r => r.Ranking == rankMissions[0].ConditionValue)), "expected a vacant tier");
+    Check(Vacant(stage.Id, board.RankerRankingList.Single(r => r.Ranking == rankMissions[0].ConditionValue)), "expected a vacant tier");
     var missions = await Send<ResGetSoloRaidMuseumMission>(other, "/soloraidmuseum/get/mission",
         new ReqGetSoloRaidMuseumMission { StageId = stage.Id });
     var mission = missions.ChallengeMissionDataList.Single(m => m.MissionId == rankMissions[0].Id);
@@ -157,6 +157,15 @@ await Test("vacant rank slots do not award missions or count the ranking HP offs
         new ReqAcquireSoloRaidMuseumChallengeMission { MissionIdList = { mission.MissionId } });
     Check(claim.MissionDataList.Count == 0 && !owner.SoloRaidMuseumData[stage.Id].ReceivedChallengeMissions.Contains(mission.MissionId),
         "a vacant tier granted an unearned reward");
+
+    owner.SoloRaidMuseumData[stage.Id].Challenge.BestDamage = threshold;
+    var request = new ReqAcquireSoloRaidMuseumChallengeMission { MissionIdList = { mission.MissionId } };
+    const string route = "/soloraidmuseum/challenge/acquire/mission";
+    var earned = await Send<ResAcquireSoloRaidMuseumChallengeMission>(other, route, request);
+    Check(earned.MissionDataList.Single().IsReceived && earned.Reward.CalculateSize() > 0,
+        "exact target did not pay out");
+    var retry = await Send<ResAcquireSoloRaidMuseumChallengeMission>(other, route, request);
+    Check(retry.MissionDataList.Count == 0 && retry.Reward.CalculateSize() == 0, "repeat claim paid twice");
 });
 
 await Test("real local profiles fill reached ranks and ties have stable positions", async () =>

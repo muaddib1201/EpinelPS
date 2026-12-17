@@ -31,12 +31,13 @@ internal static class SoloRaidMuseumRanking
             };
 
             // The mission page looks up these exact rank numbers, even on an empty server.
-            // Keep vacant slots addressable without assigning a competitor or a score.
-            var ranks = GameData.Instance.MuseumMissionTable.Values.Where(m => m.StageId == stage.Id &&
+            // Vacant tiers carry a mission target only, never a competitor.
+            var tiers = GameData.Instance.MuseumMissionTable.Values.Where(m => m.StageId == stage.Id &&
                 m.ModeType == MuseumStageModeType.Challenge && m.ConditionType == MuseumMissionConditionType.GetTotalDamageRanker)
-                .Select(m => m.ConditionValue).Distinct().OrderDescending();
-            foreach (long rank in ranks)
+                .DistinctBy(m => m.ConditionValue).OrderByDescending(m => m.ConditionValue);
+            foreach (var mission in tiers)
             {
+                long rank = mission.ConditionValue;
                 var slot = new NetSoloRaidMuseumRankerRankingData { Ranking = rank };
                 if (rank > 0 && rank <= ranked.Count)
                 {
@@ -54,7 +55,9 @@ internal static class SoloRaidMuseumRanking
                 else
                 {
                     // StageReadyPage reads both profiles before filtering vacant ranks.
-                    // Send empty messages only: no identity, score or stage HP offset.
+                    // The mission page subtracts ordinary stage HP from the ranking total.
+                    // A zero total turns an unplayed mission into a claimable 0/0.
+                    slot.Damage = SoloRaidHelper.SeasonTotal(SoloRaidMuseumHelper.MissionTargetValue(mission), normalHp);
                     slot.PastUserData = new() { UserTitleDisplayData = new() };
                     slot.CurrentUserData = new() { UserTitleDisplayData = new() };
                 }

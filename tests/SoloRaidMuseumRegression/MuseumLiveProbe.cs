@@ -53,7 +53,7 @@ internal static class MuseumLiveProbe
                     {
                         if (row.Ranking > ranked.Count)
                         {
-                            Require(MuseumRankChecks.Vacant(row), "vacant rank has missing structure or invented data");
+                            Require(MuseumRankChecks.Vacant(definition.Id, row), "vacant rank has missing structure or invented data");
                             continue;
                         }
                         var target = ranked[checked((int)row.Ranking - 1)];
