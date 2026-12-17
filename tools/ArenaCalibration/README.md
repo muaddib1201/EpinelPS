@@ -107,9 +107,13 @@ All 33 reports arrived, with every panel exact. Rivals 12 to 15 were fought with
 with the same frozen rules for the squads that really met. **The frozen forecast named 23 of 33 winners, 9 of the 11 held out: not passed.**
 While recomputing, the lengths and survivors of the held-out fights 12 and 15 were seen by mistake. They were not used.
 
-Corrections so far come from the 22 open fights only. They now give 18 of 22 winners (14 before), a mean length error of 17% (33% before) and
-17 lengths inside the simulated band (7 before). All 16 fights of rounds one to three keep their winners and lengths. **These fights were known
-while the rules were corrected, so this is no proof**; the held-out fights have not been compared again.
+The corrections come from the 22 open fights only. These now give 21 of 22 winners (14 before), a mean length error of 14% (33% before) and
+18 lengths inside the simulated band (7 before). All 16 fights of rounds one to three keep their winners. These fights were known while the rules
+were corrected, so they prove nothing.
+
+**After the rules were committed (10786ba) the winners of the 11 held-out fights were compared again, once: 11 of 11. Passed.**
+Two reservations. The first score had already told which two held-out fights were missed, although not why, and no rule was chosen to mend them.
+And the held-out squads have clear winners: the result says little about even fights.
 - Skills that last for the battle carry no length. A decoy of that kind used to vanish at once.
 - Weapons pass over a unit while its decoy stands, unless they were aimed at it when the decoy appeared.
 - Twin guns charge burst energy for each barrel. Ammunition counters still count rounds.
@@ -119,7 +123,14 @@ while the rules were corrected, so this is no proof**; the held-out fights have 
 - `OnFullChargeHit` and `OnFullChargeHitNum` answer for everything a shot touched, covers included.
 - `ProjectileExplosionDamage` and `ShareDamageIncrease` are bonuses; `InstantArea` reaches its target and the neighbours (tables only).
 
-Still wrong: rivals 13, 17 and 25 with fights that differ, and 8, which hangs on 5% healing rolls (44%). Rival 25 needs the sticky projectiles of 201604.
+- Shotguns, unlike other weapons, do shoot at a standing decoy. One fight went from 238 miscounted hits to 3.
+- Sticky projectiles (`StickyProjectileDirect`) hurt on contact and explode when a full burst begins, or at once during one. The shot that brings
+  such a weapon up does not use up the shots of the new weapon, and a machine gun put away for less than its reset time keeps spinning.
+- A skill that a burst skill calls up follows it, inside the full burst. Single hits of 447206 then match to a few millionths.
+- Weapons with a width (`InstantBox`) strike the neighbors too: one on each side for 1000 (energy of five fights), two for 2000 (assumed).
+
+Still wrong: rival 8, which hangs on 5% healing rolls (44%). Rivals 11, 14 and 16 have the right winner but a length that is far off or a win rate near
+even.
 
 `setup.py --accounts <earlier server>` keeps the accounts of an earlier round, so nothing has to be unlocked again.
 
