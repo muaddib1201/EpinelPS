@@ -67,6 +67,18 @@ await Test("empty stages retain mission slots and the viewer without invented co
             .Where(m => m.ConditionType == MuseumMissionConditionType.GetTotalDamageRanker)
             .Select(m => m.ConditionValue).OrderDescending();
         Check(board.RankerRankingList.Select(r => r.Ranking).SequenceEqual(slots) && slots.Any(), "rank mission lookup missing");
+        var ids = missions.ChallengeMissionDataList.Select(m => m.MissionId).ToArray();
+        Check(missions.ChallengeMissionDataList.All(m => !m.IsReceived && m.Progress == 0), "unexpected progress");
+        var first = ids.First(id => data.MuseumMissionTable[id].ConditionType == MuseumMissionConditionType.GetTotalDamageRanker &&
+            data.MuseumMissionTable[id].ConditionValue == 50);
+        foreach (var batch in new[] { new[] { first }, ids })
+        {
+            var claim = await Send<ResAcquireSoloRaidMuseumChallengeMission>(self, "/soloraidmuseum/challenge/acquire/mission",
+                new ReqAcquireSoloRaidMuseumChallengeMission { MissionIdList = { batch } });
+            Check(claim.MissionDataList.Count == 0 && claim.Reward.CalculateSize() == 0 &&
+                Player().SoloRaidMuseumData[stage.Id].ReceivedChallengeMissions.Count == 0, "unplayed claim paid");
+        }
+        Console.WriteLine($"CHECK stage={stage.Id} missions={ids.Length} rank50={first} wire={board.RankerRankingList.Single(r=>r.Ranking==50).Damage} single+all denied");
     }
     Check(State().Users.Single(u => u.ID == other).SoloRaidMuseumData.Count == 0, "reading created stages on another account");
 });
