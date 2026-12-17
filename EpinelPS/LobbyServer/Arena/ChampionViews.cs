@@ -22,9 +22,11 @@ internal sealed partial class ArenaService
             var service = new ArenaService(owner, utc, null);
             if (world.Championship is { } c)
             {
-                if (c.ExhibitionPlayers != null && utc < c.EndUtc && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
+                if (c.ExhibitionPlayers != null && utc < c.EndUtc && !SwitchLegacy(c, utc) && Phase(c, world.LastUtc).Index == Phase(c, utc).Index)
                     return service.ChampionEntry();
             }
+            else if (utc >= FirstCalendarCup && (utc < Window(utc).Start || utc >= Window(utc).End))
+                return Intermission(utc);
             else if (JsonDb.Instance.Users.Count(p => p.Arena?.SpecialJoinedUtc != null && Points(p) > 0) < 8 ||
                 JsonDb.Instance.Users.Count(p => !p.IsBanned && p.ManagedNpc is { Enabled: true }) < 56)
                 return ChampionArenaAvailability.Entry();
@@ -35,9 +37,11 @@ internal sealed partial class ArenaService
     internal ResGetChampionArena ChampionEntry()
     {
         var end = SeasonStart(World.Season + 1);
-        if (World.Championship == null && end - now >= TimeSpan.FromDays(1))
+        if (now < FirstCalendarCup && World.Championship == null && end - now >= TimeSpan.FromDays(1))
             World.Championship = SeedChampionship(now, end);
-        if (World.Championship == null) return ChampionArenaAvailability.Entry();
+        if (World.Championship == null)
+            return now >= FirstCalendarCup && (now < Window(now).Start || now >= Window(now).End)
+                ? Intermission(now) : ChampionArenaAvailability.Entry();
         Cup.ExhibitionPlayers ??= ExhibitionPool(Cup);
         var p = Cup.Players.Find(p => p.Id == Viewer);
         var phase = Phase(Cup, now);
@@ -49,6 +53,8 @@ internal sealed partial class ArenaService
             NextSchedule = phase.Index + 1 < Phases.Length
                 ? Calendar(Phases[phase.Index+1].Type, phase.End,
                     phase.Index+2 < Phases.Length ? At(Cup, Phases[phase.Index+2].Hour) : Cup.EndUtc)
+                : Cup.CalendarAnchorUtc is { } anchor ? new CupWindow(anchor).Next.Schedule
+                : Cup.EndUtc >= FirstCalendarCup ? Window(Cup.EndUtc).Schedule
                 : Calendar(PhaseType.Season, Cup.EndUtc, Cup.EndUtc.AddDays(14)),
             CurrentOrLastSeasonStartAt = Timestamp.FromDateTime(Cup.StartUtc),
             CanTeamSet = p != null && stage.HasValue && CanEdit(Cup, p, stage.Value),

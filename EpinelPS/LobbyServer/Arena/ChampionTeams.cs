@@ -16,10 +16,10 @@ internal sealed partial class ArenaService
     private static ChampionLineup Lineup(ChampionSeed seed, CupStage stage) =>
         seed.Lineups.Last(l => l.Stage <= (int)stage);
 
-    private ChampionSeason? SeedChampionship(DateTime start, DateTime end)
+    private ChampionSeason? SeedChampionship(DateTime start, DateTime end, DateTime? calendarAnchor = null)
     {
         var rule = GameData.Instance.ChampionRules.Values.FirstOrDefault();
-        var cup = new ChampionSeason { StartUtc = start, EndUtc = end,
+        var cup = new ChampionSeason { StartUtc = start, EndUtc = end, CalendarAnchorUtc = calendarAnchor,
             Rules = ChampionBattle.SeasonRules,
             Level = rule?.CharacterLv is > 0 and <= 1000 ? rule.CharacterLv : 400,
             TeamCount = rule?.TeamCount == 3 ? 3 : 5 };

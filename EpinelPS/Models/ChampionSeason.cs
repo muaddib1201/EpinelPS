@@ -5,6 +5,9 @@ public sealed class ChampionSeason
 {
     public DateTime StartUtc { get; set; }
     public DateTime EndUtc { get; set; }
+    // Nominal 10:00 UTC+8. Null preserves the old proportional schedule for existing cups.
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public DateTime? CalendarAnchorUtc { get; set; }
     // Optional per-season early cutoff. The league start and all later stages keep their original times.
     public DateTime? LeagueLockedUtc { get; set; }
     // Keyed by the original schedule hour, without moving the season or any later deadline.

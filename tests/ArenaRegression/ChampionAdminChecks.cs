@@ -380,15 +380,23 @@ internal static class ChampionAdminChecks
         }
         Check(World().ChampionResults.Count == seasons + 1 && Cup().Settled && World().ChampionResults.Last().Standings.Count == 64,
             "manual settlement duplicated or incomplete");
+        DateTime opening = new(2026,12,17,2,0,0,DateTimeKind.Utc);
+        Check(end == opening.AddHours(18), "legacy fixture reset moved");
+        clock.Now = new DateTimeOffset(opening.AddHours(13));
+        var migrated = await readEntry();
+        Check(Cup().StartUtc == opening && Cup().EndUtc == opening.AddHours(253) &&
+            migrated.Schedule.ScheduleType == ChampionArenaScheduleType.TeamSet &&
+            Cup().Players.Count == 64 && Cup().Matches.Count == 0, "legacy result did not switch before reset");
+        reload();
         clock.Now = new DateTimeOffset(end);
         Check(await Step(25, 26) == 409, "expired season accepted");
         await readEntry();
-        Check(World().ChampionResults.Count == seasons + 1 && World().Championship?.EarlyStartsUtc == null,
+        Check(World().ChampionResults.Count == seasons + 1 && Cup().StartUtc == opening && Cup().EarlyStartsUtc == null,
             "manual times leaked into next season or repeat settlement");
 
         // A new cup advances on the wall clock while the game is closed.
         start = Cup().StartUtc;
-        clock.Now = new DateTimeOffset(start.AddHours(80));
+        clock.Now = new DateTimeOffset(start.AddHours(58));
         var delayed = await Page(2);
         Check(delayed.Contains("同步本阶段战况") && Cup().Matches.Count == 0, "dashboard must be read-only at a missed battle");
         Check(await Step(2, 3) == 409 && await Step(2, 2) == 302 && await Step(2, 2) == 409, "stale sync or unintended advance");
@@ -396,8 +404,42 @@ internal static class ChampionAdminChecks
             "synchronizing a due battle must not change the next deadline or draw early");
         var synced = await readEntry();
         Check(synced.Schedule.ScheduleType == ChampionArenaScheduleType.LeagueBattle &&
-            synced.Schedule.Schedules.Single().OnlyOnce.EndAt == start.AddHours(96).Ticks, "natural clock after sync");
+            synced.Schedule.Schedules.Single().OnlyOnce.EndAt == start.AddHours(59).Ticks, "natural clock after sync");
         Console.WriteLine("PASS: read-only admin refresh and explicit catch-up process only due championship matches");
+        foreach (var (day, size) in new[] { (19,64), (20,32), (21,16), (23,8), (24,4), (26,2) })
+        {
+            var from = new DateTimeOffset(2026,12,day,23,0,0,TimeSpan.FromHours(8));
+            clock.Now = from.AddSeconds(-1);
+            Check((await readEntry()).Schedule.ScheduleType.ToString() != $"Betting{size}", "early cheer");
+            clock.Now = from;
+            var current = (await readEntry()).Schedule;
+            var span = current.Schedules.Single().OnlyOnce;
+            Check(current.ScheduleType.ToString() == $"Betting{size}" && span.StartAt == from.UtcTicks &&
+                span.EndAt == from.AddHours(22).UtcTicks && Cup().Matches.Count(m => m.Size == size && m.Winner == 0) == size/2,
+                $"wrong cheer window or draw {size}");
+            clock.Now = from.AddHours(22);
+            Check((await readEntry()).Schedule.ScheduleType.ToString() == $"Battle{size}" &&
+                Cup().Matches.Where(m => m.Size == size).All(m => m.Winner != 0), $"late close {size}");
+        }
+        clock.Now = new DateTimeOffset(opening.AddHours(252));
+        var final = await readEntry();
+        Check(final.BadgeData.NextSchedule.Schedules.Single().OnlyOnce.StartAt == opening.AddDays(14).Ticks &&
+            Cup().Settled && Cup().Matches.Count == 159, "final standings or next opening");
+        clock.Now = clock.Now.AddHours(1);
+        var gap = await readEntry();
+        Check(gap.ChampionArenaContentsState == ChampionArenaContentsState.SeasonClosed &&
+            World().Championship == null && World().ChampionResults.Count == seasons + 2, "off-season");
+        reload();
+        EpinelPS.Utils.GameConfig.Root.ChampionOpeningDelayHours["2026-12-31"] = 3;
+        clock.Now = new DateTimeOffset(opening.AddDays(14));
+        Check((await readEntry()).BadgeData.NextSchedule.Schedules.Single().OnlyOnce.StartAt ==
+            clock.Now.AddHours(3).UtcTicks, "maintenance opening");
+        clock.Now = clock.Now.AddHours(3);
+        var nextCup = await readEntry();
+        Check(Cup().StartUtc == clock.Now.UtcDateTime && Cup().EndUtc == opening.AddDays(14).AddHours(253) &&
+            nextCup.Schedule.Schedules.Single().OnlyOnce.EndAt == opening.AddDays(14).AddHours(55).Ticks &&
+            World().ChampionResults.Count == seasons + 2, "rollover or duplicate settlement");
+        Console.WriteLine("PASS: legacy migration, six local cheer windows, break, restart and delayed opening");
     }
 
     private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }

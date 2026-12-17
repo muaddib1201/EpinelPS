@@ -9,7 +9,7 @@ namespace EpinelPS.LobbyServer.Arena;
 
 internal sealed partial class ArenaService
 {
-    // Hours within a 14-day season. Scale the first partial season to the existing reset.
+    // Persisted phase keys. Only legacy seasons interpret these as hours within 14 days.
     private static readonly (int Hour, PhaseType Type)[] Phases =
     [
         (0, PhaseType.TeamSet), (72, PhaseType.LeagueWait), (78, PhaseType.LeagueBattle),
@@ -26,7 +26,9 @@ internal sealed partial class ArenaService
 
     private static DateTime At(ChampionSeason cup, int hour)
     {
-        var scheduled = cup.StartUtc.AddTicks((cup.EndUtc - cup.StartUtc).Ticks * hour / 336);
+        var scheduled = cup.CalendarAnchorUtc is { } anchor
+            ? (hour == 0 ? cup.StartUtc : anchor.AddHours(CalendarHour(hour)))
+            : cup.StartUtc.AddTicks((cup.EndUtc - cup.StartUtc).Ticks * hour / 336);
         DateTime? early = hour == 72 ? cup.LeagueLockedUtc : cup.EarlyStartsUtc?.GetValueOrDefault(hour);
         return early is { } start && start >= cup.StartUtc && start < scheduled ? start : scheduled;
     }

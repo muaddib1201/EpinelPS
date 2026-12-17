@@ -23,6 +23,9 @@ public class GameConfigRoot
     public EpinelPS.LobbyServer.Soloraid.SoloRaidSeasonConfig SoloRaidSeason { get; set; } = new();
     /// <summary>Automatically read NikkeHub seasons at startup and hourly; false keeps the explicit fixed configuration.</summary>
     public bool SoloRaidAutoSync { get; set; } = true;
+    /// <summary>UTC+8 opening date (yyyy-MM-dd) to maintenance delay (0..48 hours).
+    /// Delays only initial team editing. Published cheer deadlines stay fixed.</summary>
+    public Dictionary<string, int> ChampionOpeningDelayHours { get; set; } = new();
     /// <summary>
     /// Loopback address the server listens on (ports 443 and 80). Each local game server uses its own
     /// 127.x.x.x address so several can run at once; the hosts entries written by the server selector must match.
