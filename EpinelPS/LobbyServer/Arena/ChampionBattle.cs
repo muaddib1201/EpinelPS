@@ -17,8 +17,8 @@ internal sealed partial class ChampionBattle
     const int Limit = 60_000, Gauge = 1_000_000;
     // Seasons from this rule set on freeze equipment, cubes, collections, bond and research with each lineup.
     internal const int BuildRules = 3;
-    // New seasons stay on the old rules until client battle reports confirm the panel formulas (ArenaCalibration).
-    internal static int SeasonRules { get; set; }
+    // Rules a new season starts with. Detailed since the fourth calibration round (ArenaCalibration) named all 11 held-out winners.
+    internal static int SeasonRules { get; set; } = BuildRules;
     readonly List<CupEvent> events = new(1024);
     readonly Fighter[] units = new Fighter[10];
     readonly Team[] teams = [new(), new()];

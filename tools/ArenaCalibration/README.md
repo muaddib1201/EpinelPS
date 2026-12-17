@@ -136,5 +136,5 @@ even.
 
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.
 
-Once a round with new squads has been predicted correctly, set `ChampionBattle.SeasonRules` to `BuildRules` so that new seasons use full upgrades.
+`ChampionBattle.SeasonRules` is `BuildRules` since the fourth round passed, so new seasons use full upgrades. Set it to 0 to go back.
 Seasons already in progress keep the rules they started with.
