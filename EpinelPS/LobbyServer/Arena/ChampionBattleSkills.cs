@@ -16,6 +16,9 @@ internal sealed partial class ChampionBattle
         TeamTrigger(side, T.OnEnterBurstStep, key:step);
     }
 
+    // A burst skill is being cast: the next stage, and with it a full burst, has not begun yet.
+    bool bursting;
+
     void TryBurst(int side)
     {
         Team team = teams[side];
@@ -44,7 +47,9 @@ internal sealed partial class ChampionBattle
             Trigger(u,T.OnUseBurstSkill);
             Trigger(u,T.OnBurstSkillUseNum);
             TeamTrigger(side,T.OnBurstSkillStep,u,step);
+            bursting = true;
             Cast(u,skill,burst:true);
+            bursting = false;
             int next = u.Has(F.ChangeChangeBurstStep) ? u.Stat(F.ChangeChangeBurstStep) : (int)u.Row.ChangeBurstStep;
             if (u.Has(F.RepeatUseBurstStep)) next = step;
             if (next is < 1 or > 4) next = step+1;
@@ -220,7 +225,12 @@ internal sealed partial class ChampionBattle
                 int shotId = type == K.AutoFireWeapon ? V(1) : V(2);
                 if (GameData.Instance.CharacterShots.TryGetValue(shotId,out var shot))
                 {
-                    if (u.Shot == u.BaseShot) u.OldAmmo = u.Ammo;
+                    if (u.Shot == u.BaseShot)
+                    {
+                        u.OldAmmo = u.Ammo;
+                        u.OldRpm = u.Rpm;
+                        u.SwappedAt = now;
+                    }
                     u.Shot = shot;
                     u.ChangedDamage = type == K.LaserBeam ? V(1) : V(0);
                     u.ChangedRate = type switch { K.LaserBeam => V(3), K.AutoFireWeapon => shot.RateOfFire, _ => V(1) };
@@ -322,6 +332,8 @@ internal sealed partial class ChampionBattle
         u.Ammo = Math.Max(1,u.OldAmmo);
         u.ChangedDamage = u.ChangedRate = u.ShotsLeft = u.ReloadUntil = 0;
         u.Rpm = Math.Max(60,u.Shot.RateOfFire);
+        // A weapon put away for less than its reset time is still spinning.
+        if (u.Detailed) u.Rpm = now - u.SwappedAt <= u.Shot.RateOfFireResetTime * 10 ? u.OldRpm : StartRate(u);
         u.Next = now + Interval(u,false);
         Log(CupAction.WeaponReturn,u,u);
         Trigger(u,T.OnReturnDefaultWeapon);

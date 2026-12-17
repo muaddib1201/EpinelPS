@@ -187,8 +187,10 @@ internal sealed partial class ChampionBattle
         switch (f.FunctionType)
         {
             case F.UseCharacterSkillId:
-                if (GameData.Instance.CharacterSkills.TryGetValue(value, out var skill))
-                    Cast(u, skill, v);
+                if (!GameData.Instance.CharacterSkills.TryGetValue(value, out var skill)) break;
+                // A skill that a burst skill calls up follows it, so a full burst has begun by then.
+                if (u.Detailed && bursting) Later(1, () => { if (u.Hp > 0) Cast(u, skill, v); });
+                else Cast(u, skill, v);
                 break;
             case F.RemoveFunctionGroup: Remove(v, value); break;
             case F.FunctionOverlapChange:
@@ -243,6 +245,9 @@ internal sealed partial class ChampionBattle
                     v.Cover = Math.Clamp(v.Cover+Percent(v.MaxCover,value),0,v.MaxCover);
                 break;
             case F.ProjectileExplosionDamage when u.Detailed: Buff(u,v,f,value); break;
+            case F.StickyProjectileExplosion when u.Detailed:
+                if (v.StuckShot is { } thrown) Explode(v,thrown);
+                break;
             case F.Damage or F.DefIgnoreDamage when coverStruck == v && v.Side != u.Side:
                 if (v.Cover > 0)
                     HitCover(u,v,Math.Max(1,Attack(u)-v.CoverDefense)*value/10000d*linked*

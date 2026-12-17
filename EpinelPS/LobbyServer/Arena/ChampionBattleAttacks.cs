@@ -80,8 +80,9 @@ internal sealed partial class ChampionBattle
             if (x.Hp == 0) continue;
             if (x.Decoy > 0 && !u.Detailed || x.Has(F.Attention)) return x;
             // Weapons pass over a unit while its decoy stands. Only one that was in their sights when the decoy
-            // appeared stays there, and the decoy takes the shots.
-            if (x.Has(F.Hide) || u.Detailed && x.Decoy > 0 && x != u.Aim) hidden ??= x;
+            // appeared stays there, and the decoy takes the shots. Shotguns never pass over it: the pellets that
+            // two client fights did not report are exactly those that a decoy would have taken.
+            if (x.Has(F.Hide) || u.Detailed && x.Decoy > 0 && x != u.Aim && u.Shot.WeaponType != W.SG) hidden ??= x;
             else best ??= x;
         }
         return u.Aim = best ?? hidden;
@@ -120,6 +121,8 @@ internal sealed partial class ChampionBattle
         }
         u.Shots++;
         u.Tally.Shots++;
+        int weapon = u.ChangeId;
+        bool sticky = u.Detailed && s.FireType == FireType.StickyProjectileDirect;
         if (!u.Detailed || !u.Has(F.Uncoverable)) u.Ammo = Math.Max(0,u.Ammo-1);
         int pellets = Math.Clamp(s.ShotCount + u.Stat(F.StatShotCount),1,30);
         // Twin guns list the damage and the burst energy of one barrel and fire both for one round.
@@ -140,11 +143,15 @@ internal sealed partial class ChampionBattle
         // with 10 none did. Nothing in between has been measured.
         bool deep = u.Detailed && s.Penetration + u.Stat(F.StatPenetration) >= 50;
         int radius = 0;
-        if (s.WeaponType == W.RL)
+        if (sticky) ratio *= 1+u.Stat(F.StickyProjectileCollisionDamage)/10000d;
+        else if (s.WeaponType == W.RL)
         {
             int range = s.SpotExplosionRange + Percent(s.SpotExplosionRange,u.Stat(F.StatExplosion)) + u.Stat(F.StatSpotRadius);
             radius = range >= 750 ? 2 : range >= 400 ? 1 : 0;
         }
+        // A shot with a width strikes the neighbors too: with one on each side the energy of five client fights comes
+        // out right. The doubled width of the full burst reached four targets, so two on each side are assumed there.
+        else if (u.Detailed && s.FireType == FireType.InstantBox) radius = s.BoxWidth / 1000;
         int contacts = 0;
         List<(Fighter Unit,bool Cover)> touched = [];
         for (int offset = -radius; offset <= radius; offset++)
@@ -156,7 +163,7 @@ internal sealed partial class ChampionBattle
             if (u.Detailed)
             {
                 // An explosion reaches the cover and the barrier as well as the unit, standing or not.
-                bool blast = s.WeaponType == W.RL;
+                bool blast = s.WeaponType == W.RL && !sticky;
                 if (blast && x.Shield > 0) contacts++;
                 if (x.Cover > 0 && (blast || deep || pierce && Hidden(x))) contacts++;
                 bool down = x.Cover > 0 && Hidden(x);
@@ -184,6 +191,12 @@ internal sealed partial class ChampionBattle
         }
         Charge(u,contacts * barrels);
         if (u.Hp == 0) return;
+        if (sticky)
+        {
+            u.StuckShot = s;
+            u.Stuck.Add((v,(u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d));
+            if (u.Buffs.Values.Any(b => b.Row.FunctionType == F.StickyProjectileInstantExplosion)) Explode(u,s);
+        }
         Trigger(u,T.OnUseAmmo,v);
         TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
         Trigger(u,T.OnShotRatio,v);
@@ -213,6 +226,8 @@ internal sealed partial class ChampionBattle
             Trigger(u,T.OnLastAmmoUse,v);
         }
         ExpireAfter(u,DurationType.Shots);
+        // This shot brought another weapon up. It has shots of its own.
+        if (u.Detailed && u.ChangeId != weapon && u.Swap != null) return;
         if (u.ShotsLeft > 0 && --u.ShotsLeft == 0) RestoreWeapon(u,u.ChangeId);
         if (u.Ammo == 0)
         {
@@ -240,6 +255,19 @@ internal sealed partial class ChampionBattle
             u.Rpm = Math.Clamp(u.Rpm + s.RateOfFireChangePershot + u.Stat(F.StatRateOfFirePerShot),60,Math.Max(u.Rpm,maxRate));
             u.Next = now + Interval(u,false);
         }
+    }
+
+    // Sets off every projectile the unit has stuck to somebody. Like a launcher's blast it reaches covers as well.
+    void Explode(Fighter u, CharacterShotRecord s)
+    {
+        var stuck = u.Stuck.ToArray();
+        u.Stuck.Clear();
+        int range = s.SpotExplosionRange + Percent(s.SpotExplosionRange,u.Stat(F.StatExplosion));
+        int radius = range >= 750 ? 2 : range >= 400 ? 1 : 0;
+        foreach (var (v,ratio) in stuck)
+            foreach (var x in units)
+                if (x.Side == v.Side && x.Hp > 0 && Math.Abs(x.Index-v.Index) <= radius)
+                    Hit(u,x,ratio*(1+u.Stat(F.ProjectileExplosionDamage)/10000d),CupAction.Skill,bonus:SkillCritical(u),through:true,blast:true);
     }
 
     void Heal(Fighter u, Fighter v, int amount)
@@ -312,7 +340,7 @@ internal sealed partial class ChampionBattle
         else if (burst) damage *= 1.5 + u.Stat(F.FullBurstDamage)/10000d;
         if (normal && (u.Has(F.StatPenetration) || u.Shot.Penetration > 0))
             damage *= 1+u.Stat(F.PenetrationDamage)/10000d;
-        if (normal && u.Detailed && u.Shot.WeaponType == W.RL) damage *= 1+u.Stat(F.ProjectileExplosionDamage)/10000d;
+        if (normal && u.Detailed && u.Shot.WeaponType == W.RL && u.Shot.FireType != FireType.StickyProjectileDirect) damage *= 1+u.Stat(F.ProjectileExplosionDamage)/10000d;
         if (ignore) damage *= 1+u.Stat(F.DefIgnoreDamageRatio)/10000d;
         if (normal) damage *= 1+u.Stat(F.NormalDamageRatioChange)/10000d;
         int element = u.Row.ElementId.FirstOrDefault()/100000;

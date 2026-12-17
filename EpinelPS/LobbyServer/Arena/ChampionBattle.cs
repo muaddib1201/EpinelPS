@@ -56,6 +56,11 @@ internal sealed partial class ChampionBattle
         public CupTally Tally = new();
         public int UltimateId = row.UltiSkillId;
         public int ChangeId, ChangedDamage, ChangedRate, ShotsLeft, OldAmmo, ReloadUntil;
+        // Detailed battles only: the fire rate and the time a swapped weapon was put away.
+        public int OldRpm, SwappedAt;
+        // Projectiles that stick to a unit until their owner sets them off: the unit and the share of attack.
+        public readonly List<(Fighter Unit,double Ratio)> Stuck = [];
+        public CharacterShotRecord? StuckShot;
         public int MarkedUntil, MarkLimit, MarkDamage;
         public CharacterSkillRecord? LockOn, Swap;
         public Fighter? Focus;
