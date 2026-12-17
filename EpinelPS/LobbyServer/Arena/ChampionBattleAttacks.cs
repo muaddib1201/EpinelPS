@@ -396,6 +396,7 @@ internal sealed partial class ChampionBattle
         v.Hp -= amount;
         v.Tally.BodyHits++;
         v.Tally.BodyDamage += amount;
+        int damageEvent = events.Count;
         Log(kind,u,v,amount);
         if (v.Marker != null && v.MarkedUntil > now) v.MarkDamage = Math.Min(v.MarkLimit,v.MarkDamage + amount);
         if (u.Has(F.DrainHpBuff)) Heal(u,u,Percent(amount,u.Stat(F.DrainHpBuff)));
@@ -405,7 +406,13 @@ internal sealed partial class ChampionBattle
         if (asked)
         {
             Trigger(v,T.OnDead,u);
-            if (v.Has(F.Immortal)) v.Hp = 1;
+            if (v.Has(F.Immortal))
+            {
+                v.Hp = 1;
+                // OnDead can log several buffs. Correct the original lethal hit so
+                // playback retains the same last point as the simulator.
+                events[damageEvent] = events[damageEvent] with { Amount = amount - 1 };
+            }
         }
         if (v.Hp == 0)
         {
