@@ -12,6 +12,7 @@ internal sealed partial class MainForm : Form
     private readonly bool? forceDark;
     private Theme theme;
     private readonly System.Windows.Forms.Timer watch = new() { Interval = 3000 };
+    private readonly Icon launcherIcon = new(typeof(MainForm), "Rapi.ico");
     private readonly NotifyIcon tray = new();
     private readonly bool sample;
     private bool busy, checking, alerted;
@@ -43,6 +44,7 @@ internal sealed partial class MainForm : Form
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
             watch.Dispose();
             tray.Dispose();
+            launcherIcon.Dispose();
             tips.Dispose();
         };
         ApplyTheme();

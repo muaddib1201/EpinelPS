@@ -34,8 +34,7 @@ internal sealed partial class MainForm
         AutoScaleMode = AutoScaleMode.None;
         Font = Fonts.Body();
         ClientSize = new Size(720, 560);
-        // The launcher's own icon, read from the installed client.
-        try { Icon = Icon.ExtractAssociatedIcon(layout.LauncherExe); } catch (Exception e) when (e is IOException or ArgumentException) { }
+        Icon = launcherIcon;
 
         brand.Font = Fonts.Small();
         title.Font = Fonts.Title();
