@@ -165,11 +165,20 @@ internal sealed partial class ArenaService(User user, DateTime now, byte[]? nonc
         return new ResGetArena { Server = 1001, User = Data(user, false), ArenaCount = Own.RookieCount,
             DefenseTeam = user.UserTeams[3].Clone(), Schedules = { Schedule() } };
     }
+    // Supply the next opening as well as the active window for the special arena countdown.
+    private NetSchedule SpecialSchedule()
+    {
+        var start = SeasonStart(World.Season);
+        long interval = (SeasonStart(World.Season + 1) - start).Ticks;
+        return new NetSchedule { Periodic = new NetPeriodicSchedule
+            { InitialStartTime = start.Ticks, Duration = interval, Period = interval } };
+    }
+
     internal ResGetSpecialArena GetSpecial()
     {
         Require(true);
         return new ResGetSpecialArena { Server = 1001, User = Data(user, true), SpecialArenaCount = Own.SpecialCount,
-            SpecialArenaPoint = Points(user), Schedules = { Schedule() } };
+            SpecialArenaPoint = Points(user), Schedules = { SpecialSchedule() } };
     }
     internal ResGetArenaEnemyList Enemies() => new() { List2 = { Rivals(false).Select(u => new NetArenaRivalData {
         User = Data(u, false), Team = ArenaTeams.Whole(u, u.UserTeams[3].Teams[0], 3) }) } };

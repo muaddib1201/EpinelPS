@@ -542,11 +542,22 @@ else
         Check(refreshed.User.ArenaCount == 0 && refreshed.User.SpecialArenaCount == 0,
             "user refresh exposed yesterday's arena attempts before re-entering arena");
         Check((await Post<ResGetSpecialArena>(7016, "arena/special/get", new ReqGetSpecialArena())).SpecialArenaCount == 0, "daily attempts not reset");
+        async Task CheckCountdown(TimeSpan remaining)
+        {
+            var entry = await Post<ResGetSpecialArena>(7016, "arena/special/get", new ReqGetSpecialArena());
+            var schedule = entry.Schedules.Single().Periodic ?? throw new Exception("no recurring special arena schedule");
+            Check(schedule.Period == TimeSpan.FromDays(14).Ticks && schedule.Duration == schedule.Period,
+                "special arena season has a gap or a wrong period");
+            Check(schedule.InitialStartTime + schedule.Duration - clock.Now.UtcDateTime.Ticks == remaining.Ticks,
+                "special arena countdown disagrees with settlement");
+        }
         clock.Now = new DateTimeOffset(2026, 11, 19, 19, 58, 0, TimeSpan.Zero);
+        await CheckCountdown(TimeSpan.FromMinutes(2));
         await Post<ResSpecialArenaStart>(7016, "arena/special/start", new ReqSpecialArenaStart { EnemyUsn = target });
         clock.Now = clock.Now.AddMinutes(3);
         await Status(7016, "arena/special/result", new ReqSpecialArenaResult { EnemyUsn = target,
             Result = { new NetSpecialArenaRoundResult { Round = 1, IsWin = true }, new NetSpecialArenaRoundResult { Round = 2, IsWin = true } } }, 409);
+        await CheckCountdown(TimeSpan.FromDays(14) - TimeSpan.FromMinutes(1));
         var reward = await Post<ResShowSpecialArenaReward>(7006, "arena/special/showreward", new ReqShowSpecialArenaReward());
         Check(reward.Reward.Currency.Single(x => x.Type == 5000).Value <= 9999 && Player(7006).Arena!.BoxTicks <= TimeSpan.TicksPerDay, "offline box exceeded cap");
     });
