@@ -69,7 +69,7 @@ bool restarting = args.Contains("--verify-saved");
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo
 {
     DbVersion = 5, BondRewardLevelsMigrated = true,
-    Users = Enumerable.Range(810, 18).Select(i => new User
+    Users = Enumerable.Range(810, 19).Select(i => new User
     {
         ID = (ulong)i, LastReset = DateTime.UtcNow, LastWeeklyReset = DateTime.UtcNow, InfraCoreLvl = 17
     }).ToList()
@@ -351,6 +351,50 @@ await Run("replaying a device target or requesting a lower level cannot count an
     await UpgradeDevice(823, 237);
     Check(User(823).SynchroDeviceLevel == 247 && UpgradeCount(823) == 1 &&
         JsonConvert.SerializeObject(User(823).Currency) == after, "a repeated or lower target consumed currency or duplicated mission progress");
+});
+
+await Run("synchro device uses only submitted time cases and never spends on rejected upgrades", async () =>
+{
+    const ulong id = 828;
+    PrepareUpgrade(id);
+    var user = User(id);
+    user.OutpostBattleLevel.Level = 100;
+    user.SynchroDeviceLevel = 255;
+    user.Currency[CurrencyType.CharacterExp2] = 702;
+    user.Currency[CurrencyType.CharacterExp] = 41_380_641_324L;
+    user.Items.Add(new DbItemData { Isn = 71, ItemType = 9140001, Count = 3382 });
+    user.Items.Add(new DbItemData { Isn = 72, ItemType = 9110001, Count = 3465 });
+    var info = await Send<ResGetOutpostData>(id, "/outpost/getoutpostdata", new ReqGetOutpostData());
+    long perHour = info.TimeRewardBuffs.Single(x => x.UseId == 4).ValuePerMinBeforeBuff * 60 / 10000;
+    var cost = data.GetCharacterLevelUpData()[256];
+    Check(perHour > 0 && perHour == EpinelPS.Utils.NetUtils.GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 60, false),
+        "client preview and time case payout differ");
+    int needed = (int)Math.Ceiling((cost.CharacterExp2 - 702) / (double)perHour);
+    Console.WriteLine($"Core case {perHour}, count {needed}");
+    Task<ResSynchroDeviceOneClick> Submit(params int[] counts)
+    {
+        var request = new ReqSynchroDeviceOneClick { SynchroLv = 256 };
+        foreach (int count in counts) request.Items.Add(new NetSynchroItem { Isn = 71, Count = count });
+        return Send<ResSynchroDeviceOneClick>(id, "/character/synchrodevice/deviceoneclick", request);
+    }
+    foreach (var counts in new[] { new[] { needed - 1 }, new[] { 3000, 400 }, new[] { -1, needed + 1 } })
+    {
+        var rejected = await Submit(counts);
+        Check(rejected.SynchroLv == 255 && user.Items.Single(i => i.Isn == 71).Count == 3382 &&
+            user.Currency[CurrencyType.CharacterExp2] == 702 && UpgradeCount(id) == 0, "invalid selection spent cases");
+    }
+    Directory.CreateDirectory(save + ".tmp");
+    try { await Submit(needed); throw new InvalidOperationException("failed save reported success"); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    finally { Directory.Delete(save + ".tmp"); }
+    Check(user.Items.Single(i => i.Isn == 71).Count == 3382 && user.SynchroDeviceLevel == 255, "save failure spent cases");
+    var paid = await Submit(needed);
+    Check(paid.SynchroLv == 256 && paid.Reward.UserItems.Single().Count == 3382 - needed &&
+        user.Currency[CurrencyType.CharacterExp2] == 702 + perHour * needed - cost.CharacterExp2 &&
+        user.Currency[CurrencyType.CharacterExp] == 41_380_641_324L - cost.CharacterExp, "incorrect case upgrade");
+    await Submit(needed);
+    Check(user.Items.Single(i => i.Isn == 71).Count == 3382 - needed &&
+        user.Items.Single(i => i.Isn == 72).Count == 3465 && UpgradeCount(id) == 1, "retry or unrelated case spent");
 });
 
 await Run("insufficient device upgrade materials cannot award daily progress", async () =>

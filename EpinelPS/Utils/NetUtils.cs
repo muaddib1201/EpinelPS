@@ -351,11 +351,12 @@ public class NetUtils
             xpBuff.Buffs.Add(new NetTimeRewardBuff() { Tid = 22401, FunctionType = 2, SourceType = OutpostBuffSourceType.TacticAcademy, Value = item });
         }
 
+        // The client needs fixed-point units per minute, including fractional core dust.
         NetTimeReward coredustBuff = new()
         {
             UseId = 4,
-            ValuePerMinAfterBuff = GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 60, true) * 100,
-            ValuePerMinBeforeBuff = GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 60, false) * 100
+            ValuePerMinAfterBuff = GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 10_000, true),
+            ValuePerMinBeforeBuff = GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 10_000, false)
         };
         foreach (int item in user.OutpostBuffs.CoreDustPercentages)
         {

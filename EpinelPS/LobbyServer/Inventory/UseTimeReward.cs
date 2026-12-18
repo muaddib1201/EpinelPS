@@ -7,6 +7,23 @@ namespace EpinelPS.LobbyServer.Inventory;
 [GameRequest("/inventory/usetimereward")]
 public class UseTimeReward : LobbyMessage
 {
+    internal static bool TryQuote(User user, DbItemData item, out CurrencyType type, out long unit)
+    {
+        type = default;
+        unit = 0;
+        if (!GameData.Instance.ConsumableItems.TryGetValue(item.ItemType, out var box) ||
+            box.UseType != ItemUseType.CurrencyTimeReward || box.UseValue <= 0) return false;
+        switch (box.UseId)
+        {
+            case 1: type = CurrencyType.Gold; break;
+            case 2: type = CurrencyType.CharacterExp; break;
+            case 4: type = CurrencyType.CharacterExp2; break;
+            default: return false;
+        }
+        unit = NetUtils.GetOutpostRewardAmount(user, type, TimeSpan.FromSeconds(box.UseValue).TotalMinutes, false);
+        return unit > 0;
+    }
+
     protected override async Task HandleAsync()
     {
         /*
@@ -19,23 +36,11 @@ public class UseTimeReward : LobbyMessage
         ResUseTimeReward response = new();
 
         DbItemData timeReward = user.Items.Where(x => x.Isn == req.Isn).FirstOrDefault() ?? throw new InvalidDataException("cannot find time reward with isn " + req.Isn);
-        if (req.Count > timeReward.Count) throw new Exception("count mismatch");
+        if (req.Count <= 0 || req.Count > timeReward.Count || !TryQuote(user, timeReward, out var itemType, out long amount))
+            throw new BadHttpRequestException("Invalid time reward selection.");
 
         timeReward.Count -= req.Count;
         if (timeReward.Count == 0) user.Items.Remove(timeReward);
-
-        ItemConsumeRecord? cItem = GameData.Instance.ConsumableItems
-            .FirstOrDefault(x => x.Value.Id == timeReward.ItemType).Value
-            ?? throw new Exception("cannot find box Id " + timeReward.ItemType);
-
-        // TODO: find out where these numbers come from
-        (CurrencyType itemType, long amount) = cItem.UseId switch
-        {
-            1 => (CurrencyType.Gold, NetUtils.GetOutpostRewardAmount(user, CurrencyType.Gold, TimeSpan.FromSeconds(cItem.UseValue).TotalMinutes, false)),
-            2 => (CurrencyType.CharacterExp, NetUtils.GetOutpostRewardAmount(user, CurrencyType.CharacterExp, TimeSpan.FromSeconds(cItem.UseValue).TotalMinutes, false)),
-            4 => (CurrencyType.CharacterExp2, NetUtils.GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, TimeSpan.FromSeconds(cItem.UseValue).TotalMinutes, false)),
-            _ => throw new Exception("unknown UseId " + cItem.UseId)
-        };
 
         NetRewardData reward = new();
         RewardUtils.AddSingleCurrencyObject(user, ref reward, itemType, amount * req.Count);
