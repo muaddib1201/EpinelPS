@@ -1,5 +1,6 @@
 using EpinelPS.Data;
 using Google.Protobuf.WellKnownTypes;
+using EpinelPS.Database;
 
 namespace EpinelPS.Utils;
 
@@ -458,15 +459,19 @@ public class RewardUtils
             UserFrameRecord? record = GameData.Instance.userFrameTable.Values.FirstOrDefault(x => x.Id == rewardId);
             if (record != null)
             {
-                NetProfileFrameData frameData = new NetProfileFrameData
+                lock (JsonDb.SaveLock)
                 {
-                    FrameTid = record.Id,
-                    AcquiredAt = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
-                };
-
-                ret.ProfileFrame.Add(frameData);
-                user.AddUnique(user.FrameList, record.Id);
-
+                    if (!user.FrameList.Contains(record.Id))
+                    {
+                        user.FrameList.Add(record.Id);
+                        user.FrameAcquiredUtc[record.Id] = RewardMutationScope.UtcNow;
+                    }
+                    ret.ProfileFrame.Add(new NetProfileFrameData
+                    {
+                        FrameTid = record.Id,
+                        AcquiredAt = Timestamp.FromDateTime(user.FrameAcquiredUtc.GetValueOrDefault(record.Id, DateTime.UnixEpoch))
+                    });
+                }
             }
         }
         else if (rewardType == RewardType.CharacterCostume)

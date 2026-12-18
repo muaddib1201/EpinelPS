@@ -149,6 +149,10 @@ public class User
     public List<int> BackgroundList { get; set; } = [];
     public List<int> IconList { get; set; } = [];
     public List<int> FrameList { get; set; } = [];
+    public Dictionary<int, DateTime> FrameAcquiredUtc { get; set; } = [];
+    public NetProfileFrameHistoryType FrameHistoryType { get; set; }
+    public Dictionary<int, int> RepresentativeFrames { get; set; } = [];
+    public List<int> RecentFrameFilters { get; set; } = [];
     public List<int> TitleList { get; set; } = [];
     public Dictionary<long, NetUserMailData> MailDatas { get; set; } = [];       
 

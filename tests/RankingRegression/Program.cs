@@ -44,6 +44,59 @@ if(args.Contains("--verify-completion-saved"))
     Console.WriteLine("PASS fresh process preserves tower and museum rankings and reward receipts");return 0;
 }
 if(restart){Targets(true);var top=await Achievements(self);Check(top.TriggerList.Single(x=>x.Trigger==31).UserValue==10,"restart lost counts");await AllClaim(self);await Achievements(self);Check(ItemCount()==10&&Player(self).MailDatas.Count==3,"restart reissued rewards");Console.WriteLine("PASS fresh process preserves ranking receipts");return 0;}
+async Task<NetProfileData> Profile(ulong target) =>
+    (await Send<ResGetProfileData>(self, "/User/GetProfile", new ReqGetProfileData { TargetUsn = (long)target })).Data;
+
+await Test("profile reads target tower, campaign and completed overclock records", async () =>
+{
+    var target = Player(9802);
+    target.LastNormalStageCleared = 6019012;
+    target.LastHardStageCleared = 7002012;
+    target.TowerProgress[CorporationTowerType.ALL] = 229;
+    target.TowerProgress[CorporationTowerType.TETRA] = 260;
+    var season = target.ResetableData.SimRoomData.CurrentSeasonData;
+    season.LatestOption = new() { OptionLevel = 50 };
+    var profile = await Profile(target.ID);
+    Check(profile.LastTribeTowerFloor == 229 && profile.LastCampaignNormalStageId == 6019012 &&
+        profile.LastCampaignHardStageId == 7002012, "wrong campaign or tower");
+    Check(profile.SimRoomOverclockHighScoreLevel == 0 && profile.SimRoomOverclockHighScoreData.Count == 0,
+        "uncompleted run was displayed");
+    season.CurrentSeasonHighScore = new() { Season = 2, OptionLevel = 34, OptionList = [11,12] };
+    season.CurrentSubSeasonHighScore = new() { Season = 2, OptionLevel = 24 };
+    profile = await Profile(target.ID);
+    Check(profile.SimRoomOverclockHighScoreLevel == 34 &&
+        profile.SimRoomOverclockHighScoreData.Single().OptionList.SequenceEqual([11,12]), "overclock best lost");
+    Check((await Profile(self)).LastTribeTowerFloor == 0, "target data leaked");
+});
+await Test("profile preserves acquired frames, ordering and representative settings on reload", async () =>
+{
+    var owner = Player(self);
+    owner.FrameList = [7, 10, 7, -1];
+    owner.ProfileFrame = 13;
+    Check((await Profile(self)).ProfileFrames.Select(f => f.FrameTid).SequenceEqual([13,10,7]), "legacy frames");
+    var reward = new NetRewardData();
+    EpinelPS.Utils.RewardUtils.AddSingleObject(owner, ref reward, 8, RewardType.Frame, 1);
+    EpinelPS.Utils.RewardUtils.AddSingleObject(owner, ref reward, 8, RewardType.Frame, 1);
+    Check(reward.ProfileFrame.First().AcquiredAt.Equals(reward.ProfileFrame.Last().AcquiredAt), "duplicate retimed");
+    var request = new ReqSetProfileRepresentativeFrame
+    {
+        ProfileFrameHistoryType = NetProfileFrameHistoryType.Representative,
+        RecentAcquireFilterTypes = { 1, 3 },
+        UserProfileRepresentativeFrames = { new NetProfileRepresentativeFrame { Slot = 4, FrameTableId = 8 } }
+    };
+    const string path = "/User/SetProfileRepresentativeFrame";
+    await Send<ResSetProfileRepresentativeFrame>(self, path, request);
+    property.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(jsonPath))!);
+    request.UserProfileRepresentativeFrames[0].FrameTableId = 9;
+    try { await Send<ResSetProfileRepresentativeFrame>(self, path, request); throw new Exception("unowned accepted"); }
+    catch (BadHttpRequestException) { }
+    var profile = await Profile(self);
+    Check(profile.ProfileFrames.Count == 4 && profile.ProfileFrames.First().Equals(reward.ProfileFrame.First()) &&
+        profile.RepresentativeProfileFrames.Single().Slot == 4 && profile.RepresentativeProfileFrames.Single().FrameTableId == 8 &&
+        profile.ProfileFrameHistoryType == NetProfileFrameHistoryType.Representative &&
+        profile.RecentAcquireFilterTypes.SequenceEqual([1,3]), "history or settings lost");
+    Check((await Profile(9802)).ProfileFrames.Count == 0, "full catalogue shown as earned");
+});
 await Test("overview returns all ten campaign corporation and tower cards",async()=>{Player(self).LastHardStageCleared=7001001;for(int c=1;c<=4;c++)Add(self,c,1);foreach(var type in Enum.GetValues<CorporationTowerType>())Player(self).TowerProgress[type]=1;var r=await Send<ResGetAllTopRank>(self,"alltoprank",new ReqGetAllTopRank());Check(r.TopRankingList.Select(x=>x.Type).Order().SequenceEqual(Enumerable.Range(0,10)),"tower cards missing from overview");Check(r.TopRankingList.All(x=>x.User?.Usn==(long)self&&x.User.Nickname=="Rank9801"&&x.User.UserTitleDisplayData!=null),"public profile missing");});
 await Test("company points combine native level with rarity breakthrough and core",async()=>{Add(self,1,1);Add(9802,1,11);Player(self).Characters[0].Level=999;var r=await Board(self,2);Check(r.User.Score==1299&&r.User.Rank==2&&r.RankingList[0].Score==3301,"wrong growth points or ranking");Check((await Board(self,1)).User.Score==0,"company mapping swapped");});
 await Test("duplicate variants contribute the strongest NameCode once",async()=>{Add(self,1,1);Add(self,1,11);Check((await Board(self,2)).User.Score==3301,"duplicate variants counted");});

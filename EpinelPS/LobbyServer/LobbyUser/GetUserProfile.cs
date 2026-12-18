@@ -24,6 +24,20 @@ public class GetUserProfile : LobbyMessage
             response.Data.CharacterCount.Add(new NetCharacterCount() { Count = user.Characters.Count });
             response.Data.CostumeCount = user.GetOwnedCostumeIds().Length;
             response.Data.InfraCoreLv = user.InfraCoreLvl;
+            response.Data.Exp = user.userPointData.ExperiencePoint;
+            response.Data.LastTribeTowerFloor = user.TowerProgress.GetValueOrDefault(CorporationTowerType.ALL);
+            var season = user.ResetableData.SimRoomData.CurrentSeasonData;
+            foreach (var best in new[] { season.CurrentSeasonHighScore, season.CurrentSubSeasonHighScore }
+                .Where(score => score.OptionLevel > 0)
+                .OrderByDescending(score => score.OptionLevel).DistinctBy(score => score.Season))
+            {
+                response.Data.SimRoomOverclockHighScoreLevel = Math.Max(response.Data.SimRoomOverclockHighScoreLevel, best.OptionLevel);
+                response.Data.SimRoomOverclockHighScoreData.Add(new NetProfileSimRoomOverclockHighScoreData
+                {
+                    Season = best.Season, OptionLevel = best.OptionLevel, OptionList = { best.OptionList }
+                });
+            }
+            ProfileFrameHistory.Populate(user, response.Data);
             response.Data.LastCampaignNormalStageId = user.LastNormalStageCleared;
             response.Data.LastCampaignHardStageId = user.LastHardStageCleared;
             response.Data.OutpostOpenState = user.MainQuestData.ContainsKey(25);
