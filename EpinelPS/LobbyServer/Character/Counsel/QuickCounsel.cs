@@ -44,7 +44,7 @@ public class QuickCounsel : LobbyMessage
                 UpdateAttractiveLevel(bondInfo);
             }
 
-            response.Attractive = bondInfo.Clone();
+            response.Attractive = CounselHistory.ForClient(bondInfo);
             response.Exp = new NetIncreaseExpData
             {
                 NameCode = bondInfo.NameCode,

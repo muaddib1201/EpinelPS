@@ -69,7 +69,7 @@ public class DoCounsel : LobbyMessage
                 user.AddTrigger(Trigger.CharacterAttractiveLevelMax, currentBondInfo.Lv, req.NameCode);
             }
 
-            response.Attractive = currentBondInfo.Clone();
+            response.Attractive = CounselHistory.ForClient(currentBondInfo);
             response.Exp = new NetIncreaseExpData
             {
                 NameCode = currentBondInfo.NameCode,
@@ -94,7 +94,7 @@ public class DoCounsel : LobbyMessage
             data.CounselDialogCompleteIds.Add(req.CounselTid);
             UpdateAttractiveLevel(data);
             user.BondInfo.Add(data);
-            response.Attractive = data.Clone();
+            response.Attractive = CounselHistory.ForClient(data);
             response.Exp = new NetIncreaseExpData
             {
                 NameCode = data.NameCode,

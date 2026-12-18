@@ -99,7 +99,7 @@ public class Present : LobbyMessage
             user.AddTrigger(Trigger.CharacterAttractiveLevelMax, bondInfo.Lv, req.NameCode);
         }
 
-        response.Attractive = bondInfo;
+        response.Attractive = CounselHistory.ForClient(bondInfo);
         response.Exp = new NetIncreaseExpData
         {
             NameCode = bondInfo.NameCode,

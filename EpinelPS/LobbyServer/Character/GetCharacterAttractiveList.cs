@@ -16,7 +16,7 @@ public class GetCharacterAttractiveList : LobbyMessage
             foreach (NetUserAttractiveData item in user.BondInfo)
             {
                 item.CanCounselToday = true;
-                response.Attractives.Add(item.Clone());
+                response.Attractives.Add(Counsel.CounselHistory.ForClient(item));
             }
         }
 

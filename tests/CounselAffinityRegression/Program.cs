@@ -79,6 +79,38 @@ await Run("preferred selection grants and persists 120 with matching response", 
     Check(JToken.DeepEquals(beforeOther,JToken.FromObject(Current(other))) && beforeBond.Equals(Current().BondInfo[1]), "another account or character changed");
     Check(Current().Currency[CurrencyType.FreeCash] == 123, "counseling changed currency");
 });
+await Run("the client receives temporary history without adding entries to the collection", async () =>
+{
+    var result = await Normal(preferred.Id!);
+    Check(result.Attractive.FlushableWatchedDialogIds.SequenceEqual(new[] { conversation.Id }), "missing watched ID after counseling");
+    Reload();
+    Check(Bond().FlushableWatchedDialogIds.Count == 0, "temporary history leaked into save");
+    var list = await Send<ResGetAttractiveList>(player, "/character/attractive/get", new ReqGetAttractiveList());
+    Check(list.Attractives.Single(x => x.NameCode == queen).FlushableWatchedDialogIds.SequenceEqual(new[] { conversation.Id }),
+        "reloaded list lost watched ID");
+    var quick = await Send<ResCharacterQuickCounsel>(player, "/character/counsel/quick", new ReqCharacterQuickCounsel { NameCode = queen });
+    Check(quick.Attractive.FlushableWatchedDialogIds.SequenceEqual(new[] { conversation.Id }) &&
+        quick.Attractive.CounselDialogCompleteIds.SequenceEqual(new[] { conversation.Id }), "quick counseling changed the history");
+});
+await Run("only eligible collected IDs are excluded until the last unseen dialog", async () =>
+{
+    var rows = data.AttractiveCounselTable.Values.Where(r => r.NameCode == queen && !string.IsNullOrEmpty(r.CounselGroupId)
+        && r.AttractiveLevelMin <= Bond().Lv && r.AttractiveLevelMax >= Bond().Lv).Select(r => r.Id).ToArray();
+    Check(rows.Length > 1, "too few test dialogs");
+    Bond().CounselDialogCompleteIds.AddRange(rows.Skip(1));
+    Bond().CounselDialogCompleteIds.Add(3363);
+    Bond().CounselDialogCompleteIds.Add(rows[1]);
+    async Task<NetUserAttractiveData> Fetch(ulong account) =>
+        (await Send<ResGetAttractiveList>(account, "/character/attractive/get", new ReqGetAttractiveList())).Attractives.Single(x => x.NameCode == queen);
+    var partial = await Fetch(player);
+    Check(partial.FlushableWatchedDialogIds.Count == rows.Length - 1 &&
+        partial.FlushableWatchedDialogIds.ToHashSet().SetEquals(rows.Skip(1)), "incorrect exclusion list");
+    Check((await Fetch(other)).FlushableWatchedDialogIds.Count == 0, "another account received watched IDs");
+    Bond().CounselDialogCompleteIds.Add(rows[0]);
+    var full = await Fetch(player);
+    Check(full.FlushableWatchedDialogIds.Count == 0 && full.CounselDialogCompleteIds.SequenceEqual(Bond().CounselDialogCompleteIds),
+        "all collected must release temporary exclusions and retain permanent history");
+});
 await Run("ordinary selection grants and persists 100", async () =>
 {
     var result = await Normal(ordinary.Id!);
