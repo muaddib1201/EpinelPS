@@ -1,6 +1,6 @@
 using EpinelPS.Data;
 using EpinelPS.Database;
-using Google.Protobuf.WellKnownTypes;
+using Timestamp = Google.Protobuf.WellKnownTypes.Timestamp;
 
 namespace EpinelPS.LobbyServer.LobbyUser;
 
