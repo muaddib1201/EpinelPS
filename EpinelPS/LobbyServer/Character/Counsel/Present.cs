@@ -86,14 +86,11 @@ public class Present : LobbyMessage
         int beforeLv = bondInfo.Lv;
         int beforeExp = bondInfo.Exp;
 
-        if (bondInfo.Lv < user.GetMaxAttractiveLevel(req.NameCode))
-        {
-            bondInfo.Exp = checked(bondInfo.Exp + totalExpGained);
-            UpdateAttractiveLevel(bondInfo);
-        }
+        int cap = user.GetMaxAttractiveLevel(req.NameCode);
+        BondProgress.AddExperience(bondInfo, totalExpGained, cap);
 
         // Outpost events can require a character's attractive level to be maxed
-        if (bondInfo.Lv >= user.GetMaxAttractiveLevel(req.NameCode) &&
+        if (bondInfo.Lv >= cap &&
             !MissionTriggerHistory.Read(user).Any(t => t.Type == Trigger.CharacterAttractiveLevelMax && t.ConditionId == req.NameCode))
         {
             user.AddTrigger(Trigger.CharacterAttractiveLevelMax, bondInfo.Lv, req.NameCode);
@@ -114,28 +111,5 @@ public class Present : LobbyMessage
 
         user.AddTrigger(Trigger.CharacterAttractivePresent, checked(gifts.Sum(i => i.Count)));
         return response;
-    }
-
-    private static void UpdateAttractiveLevel(NetUserAttractiveData attractiveData)
-    {
-        while (attractiveData.Lv < 40)
-        {
-            AttractiveLevelRecord? levelInfo = GameData.Instance.AttractiveLevelTable.Values.FirstOrDefault(x => x.AttractiveLevel == attractiveData.Lv);
-
-            if (levelInfo == null)
-            {
-                break;
-            }
-
-            if (attractiveData.Exp >= levelInfo.AttractivePoint)
-            {
-                attractiveData.Exp -= levelInfo.AttractivePoint;
-                attractiveData.Lv++;
-            }
-            else
-            {
-                break;
-            }
-        }
     }
 }

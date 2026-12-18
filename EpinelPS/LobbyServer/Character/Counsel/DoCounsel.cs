@@ -45,6 +45,7 @@ public class DoCounsel : LobbyMessage
             response.Currencies.Add(new NetUserCurrencyData() { Type = (int)currency.Key, Value = currency.Value });
         }
 
+        int cap = user.GetMaxAttractiveLevel(req.NameCode);
         NetUserAttractiveData? currentBondInfo = user.BondInfo.FirstOrDefault(x => x.NameCode == req.NameCode);
 
         if (currentBondInfo != null)
@@ -56,14 +57,10 @@ public class DoCounsel : LobbyMessage
             if (!currentBondInfo.CounselDialogCompleteIds.Contains(req.CounselTid))
                 currentBondInfo.CounselDialogCompleteIds.Add(req.CounselTid);
             currentBondInfo.CanCounselToday = true; // Always allow counseling
-            if (currentBondInfo.Lv < user.GetMaxAttractiveLevel(req.NameCode))
-            {
-                currentBondInfo.Exp += gainExp;
-                UpdateAttractiveLevel(currentBondInfo);
-            }
+            BondProgress.AddExperience(currentBondInfo, gainExp, cap);
 
             // Outpost events can require a character's attractive level to be maxed
-            if (currentBondInfo.Lv >= user.GetMaxAttractiveLevel(req.NameCode) &&
+            if (currentBondInfo.Lv >= cap &&
                 !GameContext.Triggers.Any(t => t.UserId == user.ID && t.Type == Trigger.CharacterAttractiveLevelMax && t.ConditionId == req.NameCode))
             {
                 user.AddTrigger(Trigger.CharacterAttractiveLevelMax, currentBondInfo.Lv, req.NameCode);
@@ -85,14 +82,13 @@ public class DoCounsel : LobbyMessage
             NetUserAttractiveData data = new()
             {
                 NameCode = req.NameCode,
-                Exp = gainExp,
                 CounseledCount = 1,
                 IsFavorites = false,
                 CanCounselToday = true,
                 Lv = 1
             };
             data.CounselDialogCompleteIds.Add(req.CounselTid);
-            UpdateAttractiveLevel(data);
+            BondProgress.AddExperience(data, gainExp, cap);
             user.BondInfo.Add(data);
             response.Attractive = CounselHistory.ForClient(data);
             response.Exp = new NetIncreaseExpData
@@ -107,29 +103,5 @@ public class DoCounsel : LobbyMessage
         }
 
         return response;
-    }
-
-    private void UpdateAttractiveLevel(NetUserAttractiveData attractiveData)
-    {
-        while (attractiveData.Lv < 40)
-        {
-            AttractiveLevelRecord? levelInfo = GameData.Instance.AttractiveLevelTable.FirstOrDefault(x => x.Value.AttractiveLevel == attractiveData.Lv).Value;
-
-            if (levelInfo == null)
-            {
-                // No more level data
-                break;
-            }
-
-            if (attractiveData.Exp >= levelInfo.AttractivePoint)
-            {
-                attractiveData.Exp -= levelInfo.AttractivePoint;
-                attractiveData.Lv++;
-            }
-            else
-            {
-                break;
-            }
-        }
     }
 }

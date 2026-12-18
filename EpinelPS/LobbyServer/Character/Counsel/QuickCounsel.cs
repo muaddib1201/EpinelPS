@@ -29,6 +29,7 @@ public class QuickCounsel : LobbyMessage
             response.Currencies.Add(new NetUserCurrencyData() { Type = (int)currency.Key, Value = currency.Value });
         }
 
+        int cap = user.GetMaxAttractiveLevel(req.NameCode);
         NetUserAttractiveData? bondInfo = user.BondInfo.FirstOrDefault(x => x.NameCode == req.NameCode);
 
         if (bondInfo != null)
@@ -38,11 +39,7 @@ public class QuickCounsel : LobbyMessage
 
             bondInfo.CounseledCount++;
             bondInfo.CanCounselToday = true; // Always allow counseling
-            if (bondInfo.Lv < user.GetMaxAttractiveLevel(req.NameCode))
-            {
-                bondInfo.Exp += 100;
-                UpdateAttractiveLevel(bondInfo);
-            }
+            BondProgress.AddExperience(bondInfo, 100, cap);
 
             response.Attractive = CounselHistory.ForClient(bondInfo);
             response.Exp = new NetIncreaseExpData
@@ -60,13 +57,12 @@ public class QuickCounsel : LobbyMessage
             NetUserAttractiveData data = new()
             {
                 NameCode = req.NameCode,
-                Exp = 100,
                 CounseledCount = 1,
                 IsFavorites = false,
                 CanCounselToday = true,
                 Lv = 1
             };
-            UpdateAttractiveLevel(data);
+            BondProgress.AddExperience(data, 100, cap);
             user.BondInfo.Add(data);
             response.Attractive = data.Clone();
             response.Exp = new NetIncreaseExpData
@@ -74,36 +70,12 @@ public class QuickCounsel : LobbyMessage
                 NameCode = data.NameCode,
                 BeforeLv = 1,
                 BeforeExp = 0,
-                CurrentLv = 1,
-                CurrentExp = 100,
+                CurrentLv = data.Lv,
+                CurrentExp = data.Exp,
                 GainExp = 100
             };
         }
 
         return response;
-    }
-
-    private static void UpdateAttractiveLevel(NetUserAttractiveData attractiveData)
-    {
-        while (attractiveData.Lv < 40)
-        {
-            AttractiveLevelRecord? levelInfo = GameData.Instance.AttractiveLevelTable.Values.FirstOrDefault(x => x.AttractiveLevel == attractiveData.Lv);
-
-            if (levelInfo == null)
-            {
-                // No more level data
-                break;
-            }
-
-            if (attractiveData.Exp >= levelInfo.AttractivePoint)
-            {
-                attractiveData.Exp -= levelInfo.AttractivePoint;
-                attractiveData.Lv++;
-            }
-            else
-            {
-                break;
-            }
-        }
     }
 }
