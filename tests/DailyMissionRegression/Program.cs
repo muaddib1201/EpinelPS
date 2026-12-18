@@ -357,7 +357,7 @@ await Run("one expansion opens one synchro slot and returns the remaining invent
 {
     const ulong id = 829;
     var user = User(id);
-    int tid = data.ConsumableItems.Values.First(x => x.ItemSubType == ItemSubType.SynchroSlotOpenMaterial).Id;
+    int tid = data.itemMaterialTable.Values.First(x => x.ItemSubType == ItemSubType.SynchroSlotOpenMaterial).Id;
     user.Items.Add(new DbItemData { Isn = 101, ItemType = tid, Count = 2 });
     user.Items.Add(new DbItemData { Isn = 102, ItemType = 9140001, Count = 1 });
     user.Currency[CurrencyType.FreeCash] = 1500;

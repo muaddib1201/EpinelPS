@@ -15,7 +15,7 @@ public class SynchroAddSlotByItem : LobbyMessage
         {
             var stack = user.Items.FirstOrDefault(item => item.Isn == request.Isn);
             if (request.Isn <= 0 || stack == null || stack.Count <= 0 ||
-                !GameData.Instance.ConsumableItems.TryGetValue(stack.ItemType, out var definition) ||
+                !GameData.Instance.itemMaterialTable.TryGetValue(stack.ItemType, out var definition) ||
                 definition.ItemSubType != ItemSubType.SynchroSlotOpenMaterial)
                 throw new BadHttpRequestException("Invalid synchro expansion item.");
 
