@@ -1,4 +1,6 @@
-using EpinelPS.Database;
+using EpinelPS.Data;
+using EpinelPS.LobbyServer.Mission;
+using EpinelPS.Utils;
 
 namespace EpinelPS.LobbyServer.Character;
 
@@ -7,25 +9,26 @@ public class SynchroAddSlotByItem : LobbyMessage
 {
     protected override async Task HandleAsync()
     {
-        // Broken protocol so we dIdn't validate request data.
-        // May fix later.
-        ReqSynchroAddSlot req = await ReadData<ReqSynchroAddSlot>();
-
-        User user = GetUser();
-        ResSynchroAddSlot response = new();
-
-        SynchroSlot slot = SynchroAddSlot.AppendSlot(user);
-        user.SynchroSlotsFromItems++;
-
-        response.Slot = new NetSynchroSlot()
+        var request = await ReadData<ReqSynchroAddSlotByItem>();
+        var user = GetUser();
+        var response = MissionProgressDelivery.Apply(user, () =>
         {
-            Csn = slot.CharacterSerialNumber,
-            Slot = slot.Slot,
-            AvailableRegisterAt = slot.AvailableAt
-        };
+            var stack = user.Items.FirstOrDefault(item => item.Isn == request.Isn);
+            if (request.Isn <= 0 || stack == null || stack.Count <= 0 ||
+                !GameData.Instance.ConsumableItems.TryGetValue(stack.ItemType, out var definition) ||
+                definition.ItemSubType != ItemSubType.SynchroSlotOpenMaterial)
+                throw new BadHttpRequestException("Invalid synchro expansion item.");
 
-        JsonDb.Save();
-
+            stack.Count--;
+            if (stack.Count == 0) user.Items.Remove(stack);
+            var slot = SynchroAddSlot.AppendSlot(user);
+            user.SynchroSlotsFromItems++;
+            return new ResSynchroAddSlotByItem
+            {
+                Slot = new NetSynchroSlot { Slot = slot.Slot, Csn = slot.CharacterSerialNumber, AvailableRegisterAt = slot.AvailableAt },
+                Item = NetUtils.UserItemDataToNet(stack)
+            };
+        });
         await WriteDataAsync(response);
     }
 }

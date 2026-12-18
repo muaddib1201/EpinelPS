@@ -69,7 +69,7 @@ bool restarting = args.Contains("--verify-saved");
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo
 {
     DbVersion = 5, BondRewardLevelsMigrated = true,
-    Users = Enumerable.Range(810, 19).Select(i => new User
+    Users = Enumerable.Range(810, 20).Select(i => new User
     {
         ID = (ulong)i, LastReset = DateTime.UtcNow, LastWeeklyReset = DateTime.UtcNow, InfraCoreLvl = 17
     }).ToList()
@@ -351,6 +351,42 @@ await Run("replaying a device target or requesting a lower level cannot count an
     await UpgradeDevice(823, 237);
     Check(User(823).SynchroDeviceLevel == 247 && UpgradeCount(823) == 1 &&
         JsonConvert.SerializeObject(User(823).Currency) == after, "a repeated or lower target consumed currency or duplicated mission progress");
+});
+
+await Run("one expansion opens one synchro slot and returns the remaining inventory", async () =>
+{
+    const ulong id = 829;
+    var user = User(id);
+    int tid = data.ConsumableItems.Values.First(x => x.ItemSubType == ItemSubType.SynchroSlotOpenMaterial).Id;
+    user.Items.Add(new DbItemData { Isn = 101, ItemType = tid, Count = 2 });
+    user.Items.Add(new DbItemData { Isn = 102, ItemType = 9140001, Count = 1 });
+    user.Currency[CurrencyType.FreeCash] = 1500;
+    for (int i = 1; i <= 5; i++) user.SynchroSlots.Add(new SynchroSlot { Slot = i });
+    Task<ResSynchroAddSlotByItem> Use(long isn) => Send<ResSynchroAddSlotByItem>(id,
+        "/character/synchrodevice/addslotbyitem", new ReqSynchroAddSlotByItem { Isn = isn });
+    async Task Reject(long isn)
+    {
+        try { await Use(isn); throw new InvalidOperationException("invalid expansion accepted"); }
+        catch (BadHttpRequestException) { }
+    }
+    await Reject(0);
+    await Reject(102);
+    Directory.CreateDirectory(save + ".tmp");
+    try { await Use(101); throw new InvalidOperationException("failed expansion save reported success"); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    finally { Directory.Delete(save + ".tmp"); }
+    Check(user.SynchroSlots.Count == 5 && user.SynchroSlotsFromItems == 0 &&
+        user.Items.Single(i => i.Isn == 101).Count == 2, "failed expansion changed inventory or slots");
+    var first = await Use(101);
+    Check(first.Item.Isn == 101 && first.Item.Tid == tid && first.Item.Count == 1 && first.Slot.Slot == 6, "partial stack");
+    var last = await Use(101);
+    Check(last.Item.Isn == 101 && last.Item.Count == 0 && last.Slot.Slot == 7, "last item update");
+    await Reject(101);
+    var saved = JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!.Users.Single(u => u.ID == id);
+    foreach (var owner in new[] { user, saved })
+        Check(owner.SynchroSlots.Count == 7 && owner.SynchroSlotsFromItems == 2 &&
+            owner.Items.All(i => i.Isn != 101) && owner.Items.Single(i => i.Isn == 102).Count == 1 &&
+            owner.Currency[CurrencyType.FreeCash] == 1500, "expansion changed unrelated items, gems or slots");
 });
 
 await Run("synchro device uses only submitted time cases and never spends on rejected upgrades", async () =>
