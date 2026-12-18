@@ -68,6 +68,49 @@ using (var db = GameContext.CreateNew())
 using var services = new ServiceCollection().AddDbContext<GameContext>(o => o.UseSqlite(connection)).BuildServiceProvider();
 int passed = 0, failed = 0;
 
+Task<ResCharacterPresent> Gift(int nameCode, int count)
+{
+    const int giftId = 7051010;
+    Current().Items.Add(new DbItemData { ItemType = giftId, Count = count, Isn = 1 });
+    return Send<ResCharacterPresent>(player, "/character/attractive/present", new ReqCharacterPresent
+    {
+        NameCode = nameCode, Items = { new NetItemData { Tid = giftId, Count = count } }
+    });
+}
+
+await Run("one 500-point gift at rank 9 plus 270 stops at the zero-star cap", async () =>
+{
+    const int mihara = 5138;
+    Current().Characters.Add(new CharacterModel { Csn = 2, Tid = 116201, Grade = 0, Level = 1 });
+    Current().BondInfo.Add(new NetUserAttractiveData { NameCode = mihara, Lv = 9, Exp = 270 });
+    var result = await Gift(mihara, 1);
+    Check(result.Exp.GainExp == 500 && result.Exp.BeforeLv == 9 && result.Exp.BeforeExp == 270, "gift input changed");
+    Check(result.Attractive.Lv == 10 && result.Exp.CurrentLv == 10 && result.Exp.CurrentExp == 0,
+        $"gift reached rank {result.Exp.CurrentLv} plus {result.Exp.CurrentExp}");
+    Reload();
+    var saved = Current().BondInfo.Single(b => b.NameCode == mihara);
+    Check(saved.Lv == 10 && saved.Exp == 0 && !Current().Items.Any(i => i.ItemType == 7051010), "gift save mismatch");
+});
+foreach (var (grade, cap) in new[] { (0, 10), (1, 20), (2, 30), (3, 40) })
+await Run($"batch gifts respect rank {cap} with no overflow", async () =>
+{
+    Current().Characters.Single().Grade = grade;
+    Bond().Lv = cap - 2;
+    var result = await Gift(queen, 40);
+    Check(result.Attractive.Lv == cap && result.Attractive.Exp == 0 && result.Exp.CurrentLv == cap &&
+        result.Exp.CurrentExp == 0, $"expected {cap}, got {result.Exp.CurrentLv} plus {result.Exp.CurrentExp}");
+});
+foreach (bool quick in new[] { false, true })
+await Run($"counsel quick={quick} stops at the zero-star cap", async () =>
+{
+    Current().Characters.Single().Grade = 0;
+    Bond().Lv = 9;
+    Bond().Exp = data.AttractiveLevelTable.Values.Single(r => r.AttractiveLevel == 9).AttractivePoint - 1;
+    var result = quick ? (await Send<ResCharacterQuickCounsel>(player, "/character/counsel/quick",
+        new ReqCharacterQuickCounsel { NameCode = queen })).Attractive : (await Normal(preferred.Id!)).Attractive;
+    Check(result.Lv == 10 && result.Exp == 0 && Bond().Exp == 0, "overflow remained at the cap");
+});
+
 await Run("preferred selection grants and persists 120 with matching response", async () =>
 {
     var beforeOther = JToken.FromObject(Current(other));
