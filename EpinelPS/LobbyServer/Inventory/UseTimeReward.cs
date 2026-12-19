@@ -20,7 +20,10 @@ public class UseTimeReward : LobbyMessage
             case 4: type = CurrencyType.CharacterExp2; break;
             default: return false;
         }
-        unit = NetUtils.GetOutpostRewardAmount(user, type, TimeSpan.FromSeconds(box.UseValue).TotalMinutes, false);
+        // The client selects cases from the boosted rate (1/10000 per minute).
+        // Round each case down before multiplying by the selected stack count.
+        long rate = NetUtils.GetOutpostTimeReward(user).Single(r => r.UseId == box.UseId).ValuePerMinAfterBuff;
+        unit = (long)((decimal)rate * box.UseValue / 600_000m);
         return unit > 0;
     }
 

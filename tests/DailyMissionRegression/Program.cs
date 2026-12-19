@@ -401,7 +401,7 @@ await Run("synchro device uses only submitted time cases and never spends on rej
     user.Items.Add(new DbItemData { Isn = 71, ItemType = 9140001, Count = 3382 });
     user.Items.Add(new DbItemData { Isn = 72, ItemType = 9110001, Count = 3465 });
     var info = await Send<ResGetOutpostData>(id, "/outpost/getoutpostdata", new ReqGetOutpostData());
-    long perHour = info.TimeRewardBuffs.Single(x => x.UseId == 4).ValuePerMinBeforeBuff * 60 / 10000;
+    long perHour = info.TimeRewardBuffs.Single(x => x.UseId == 4).ValuePerMinAfterBuff * 60 / 10000;
     var cost = data.GetCharacterLevelUpData()[256];
     Check(perHour > 0 && perHour == EpinelPS.Utils.NetUtils.GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 60, false),
         "client preview and time case payout differ");
@@ -479,6 +479,19 @@ await Run("opening time cases directly pays the same per-case preview as amplifi
     user.Currency[CurrencyType.CharacterExp2] = 0;
     await Send<ResUseTimeReward>(id, "/inventory/usetimereward", new ReqUseTimeReward { Isn = 82, Count = 5 });
     Check(user.Currency[CurrencyType.CharacterExp2] == 5 * 47 && user.Items.Count == 0, "time case payout ignored academy boost or rounded after stacking");
+    user.OutpostBuffs.CreditPercentages = [1000, 1000];
+    user.OutpostBuffs.BattleDataPercentages = [1000, 1500];
+    var info = await Send<ResGetOutpostData>(id, "/outpost/getoutpostdata", new ReqGetOutpostData());
+    foreach (var (useId, currency) in new[] { (1, CurrencyType.Gold), (2, CurrencyType.CharacterExp) })
+    {
+        var box = data.ConsumableItems.Values.First(b => b.UseType == ItemUseType.CurrencyTimeReward && b.UseId == useId && b.UseValue == 3600);
+        user.Items.Add(new DbItemData { Isn = 90 + useId, ItemType = box.Id, Count = 2 });
+        user.Currency[currency] = 0;
+        long rate = info.TimeRewardBuffs.Single(r => r.UseId == useId).ValuePerMinAfterBuff;
+        await Send<ResUseTimeReward>(id, "/inventory/usetimereward", new ReqUseTimeReward { Isn = 90 + useId, Count = 1 });
+        Check(user.Currency[currency] == rate * 60 / 10000 && user.Items.Single(i => i.Isn == 90 + useId).Count == 1,
+            $"preview mismatch for {currency}");
+    }
 });
 
 await Run("insufficient device upgrade materials cannot award daily progress", async () =>
