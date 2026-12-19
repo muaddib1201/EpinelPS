@@ -69,7 +69,7 @@ bool restarting = args.Contains("--verify-saved");
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo
 {
     DbVersion = 5, BondRewardLevelsMigrated = true,
-    Users = Enumerable.Range(810, 20).Select(i => new User
+    Users = Enumerable.Range(810, 22).Select(i => new User
     {
         ID = (ulong)i, LastReset = DateTime.UtcNow, LastWeeklyReset = DateTime.UtcNow, InfraCoreLvl = 17
     }).ToList()
@@ -431,6 +431,54 @@ await Run("synchro device uses only submitted time cases and never spends on rej
     await Submit(needed);
     Check(user.Items.Single(i => i.Isn == 71).Count == 3382 - needed &&
         user.Items.Single(i => i.Isn == 72).Count == 3465 && UpgradeCount(id) == 1, "retry or unrelated case spent");
+});
+
+await Run("boosted core cases fund exactly the previewed 255 to 271 upgrade once", async () =>
+{
+    const ulong id = 830;
+    PrepareUpgrade(id);
+    var user = User(id);
+    user.OutpostBattleLevel.Level = 100;
+    user.OutpostBuffs.CoreDustPercentages = [1000, 1500, 2000];
+    user.SynchroDeviceLevel = 255;
+    user.Currency[CurrencyType.Gold] = 810_000_000;
+    user.Currency[CurrencyType.CharacterExp] = 41_000_000_000;
+    user.Currency[CurrencyType.CharacterExp2] = 3907;
+    user.Items.Add(new DbItemData { Isn = 81, ItemType = 9140001, Count = 3382 });
+    var info = await Send<ResGetOutpostData>(id, "/outpost/getoutpostdata", new ReqGetOutpostData());
+    var rate = info.TimeRewardBuffs.Single(x => x.UseId == 4);
+    long unit = rate.ValuePerMinAfterBuff * 60 / 10000;
+    var levels = data.GetCharacterLevelUpData();
+    var costs = Enumerable.Range(256, 16).Select(l => levels[l]).ToArray();
+    Check(unit == 47 && costs.Sum(c => c.CharacterExp2) == 160000, "unexpected level or time reward table");
+    Task<ResSynchroDeviceOneClick> Submit(int count) =>
+        Send<ResSynchroDeviceOneClick>(id, "/character/synchrodevice/deviceoneclick",
+            new ReqSynchroDeviceOneClick { SynchroLv = 271, Items = { new NetSynchroItem { Isn = 81, Count = count } } });
+    var before = JsonConvert.SerializeObject(user.Currency);
+    Check((await Submit(3321)).SynchroLv == 255 && user.Items.Single().Count == 3382 &&
+        JsonConvert.SerializeObject(user.Currency) == before && UpgradeCount(id) == 0, "one missing case must reject without spending");
+    var result = await Submit(3322);
+    Check(result.SynchroLv == 271 && result.Reward.UserItems.Single().Count == 60,
+        $"expected 271 with 60 cases remaining, got {result.SynchroLv}");
+    await Submit(3322);
+    var saved = JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!.Users.Single(u => u.ID == id);
+    Check(saved.SynchroDeviceLevel == 271 && saved.Items.Single().Count == 60 &&
+        saved.Currency[CurrencyType.CharacterExp2] == 41 &&
+        saved.Currency[CurrencyType.Gold] == 810_000_000 - costs.Sum(c => (long)c.Gold) &&
+        saved.Currency[CurrencyType.CharacterExp] == 41_000_000_000 - costs.Sum(c => (long)c.CharacterExp) &&
+        UpgradeCount(id) == 1, "saved balances or retry changed the upgrade");
+});
+
+await Run("opening time cases directly pays the same per-case preview as amplification", async () =>
+{
+    const ulong id = 831;
+    var user = User(id);
+    user.OutpostBattleLevel.Level = 100;
+    user.OutpostBuffs.CoreDustPercentages = [1000, 1500, 2000];
+    user.Items.Add(new DbItemData { Isn = 82, ItemType = 9140001, Count = 5 });
+    user.Currency[CurrencyType.CharacterExp2] = 0;
+    await Send<ResUseTimeReward>(id, "/inventory/usetimereward", new ReqUseTimeReward { Isn = 82, Count = 5 });
+    Check(user.Currency[CurrencyType.CharacterExp2] == 5 * 47 && user.Items.Count == 0, "time case payout ignored academy boost or rounded after stacking");
 });
 
 await Run("insufficient device upgrade materials cannot award daily progress", async () =>
