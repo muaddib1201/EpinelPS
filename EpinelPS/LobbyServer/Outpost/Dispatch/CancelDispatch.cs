@@ -1,7 +1,5 @@
 using EpinelPS.LobbyServer.Mission;
-using EpinelPS.Data;
-using EpinelPS.Database;
-using EpinelPS.Utils;
+using EpinelPS.LobbyServer.Outpost.Dispatch;
 
 namespace EpinelPS.LobbyServer.Outpost.Dispatch;
 
@@ -10,28 +8,13 @@ public class CancelDispatch : LobbyMessage
 {
     protected override async Task HandleAsync()
     {
-        ReqCancelDispatch req = await ReadData<ReqCancelDispatch>();
-        ResCancelDispatch response = new();
-        User user = GetUser();
-        response = MissionProgressDelivery.Apply(user, () =>
+        var req = await ReadData<ReqCancelDispatch>();
+        var user = GetUser();
+        var response = MissionProgressDelivery.Apply(user, () =>
         {
-            DateTime startTime = DateTime.UtcNow;
-
-            DispatchRecord? dispatch = GameData.Instance.DispatchTable.Values
-                .Where(x => x.Id == req.Tid).FirstOrDefault();
-        
-        
-            var dispatchData = user.UserDispatchData.dispatchDatas.FirstOrDefault(x => x.Tid == req.Tid);
-            if (dispatchData != null)
-            {
-                dispatchData.IsRun = 0;
-                dispatchData.StartAt = startTime.Ticks;
-                dispatchData.EndAt = startTime.AddMinutes(dispatch.TimeMin).Ticks;
-            }
-
-            user.SelectableDispatchData.RemoveAll(cs => cs.SelectTid == req.Tid);
-
-            return response.Clone();
+            var now = DateTime.UtcNow;
+            DispatchRoster.Cancel(user, req.Tid, now);
+            return new ResCancelDispatch();
         });
         await WriteDataAsync(response);
     }

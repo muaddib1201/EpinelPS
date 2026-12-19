@@ -1,7 +1,6 @@
 using EpinelPS.LobbyServer.Mission;
-using EpinelPS.Data;
-using EpinelPS.Database;
-using EpinelPS.Utils;
+using EpinelPS.LobbyServer.Outpost.Dispatch;
+
 namespace EpinelPS.LobbyServer.Outpost;
 
 [GameRequest("/outpost/rundispatchlist")]
@@ -9,43 +8,19 @@ public class RunDispatchList : LobbyMessage
 {
     protected override async Task HandleAsync()
     {
-        ReqRunDispatchList req = await ReadData<ReqRunDispatchList>();
-
-        ResRunDispatchList response = new();
-
-        User user = GetUser();
-        response = MissionProgressDelivery.Apply(user, () =>
+        var req = await ReadData<ReqRunDispatchList>();
+        var user = GetUser();
+        var response = MissionProgressDelivery.Apply(user, () =>
         {
-            DateTime startTime = DateTime.UtcNow;
-
-            foreach (var item in req.DispatchData)
+            var now = DateTime.UtcNow;
+            DispatchHelper.PrepareBoard(user, now);
+            var result = new ResRunDispatchList();
+            foreach (var item in req.DispatchData.DistinctBy(r => r.Tid))
             {
-                DispatchRecord? dispatch = GameData.Instance.DispatchTable.Values
-                .Where(x => x.Id == item.Tid).FirstOrDefault();
-
-                var dispatchData = user.UserDispatchData.dispatchDatas.FirstOrDefault(x => x.Tid == item.Tid);
-                if (dispatchData != null)
-                {
-                    dispatchData.IsRun = 1;
-                    dispatchData.StartAt = startTime.Ticks;
-                    dispatchData.EndAt = startTime.AddMinutes(dispatch.TimeMin).Ticks;
-                    //dispatchData.EndAt = startTime.AddSeconds(dispatch.TimeMin).Ticks;
-                }
-
-                user.SelectableDispatchData.Add(new NetSelectableDispatchData()
-                {
-                    DispatchGroupId = dispatch.DispatchGradeId,
-                    IsRun = true,
-                    EndAt = startTime.AddMinutes(dispatch.TimeMin).Ticks,
-                    //EndAt = startTime.AddSeconds(dispatch.TimeMin).Ticks,
-                    SelectSlotId = item.SelectSlotId,
-                    SelectTid = item.Tid,
-                    StartAt = startTime.Ticks
-                });
-
-                response.SuccessTidList.Add(item.Tid);
+                DispatchRoster.Start(user, item.Tid, item.SelectSlotId, item.CsnList, now);
+                result.SuccessTidList.Add(item.Tid);
             }
-            return response.Clone();
+            return result;
         });
         await WriteDataAsync(response);
     }

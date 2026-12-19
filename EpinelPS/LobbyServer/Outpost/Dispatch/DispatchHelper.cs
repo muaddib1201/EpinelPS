@@ -59,15 +59,21 @@ public class DispatchHelper
         (board.DispatchType == DispatchType.Dispatch
             ? GameData.Instance.GetInfracoreGrade(user.InfraCoreLvl)?.FunctionList?.ElementAtOrDefault(1)?.Function ?? 0 : 0));
 
-    internal static void AdvanceDay(User user)
+    // The UTC+8 game day changes at 04:00 (20:00 UTC).
+    internal static bool PreviousDay(NetUserDispatchData row, DateTime utc) =>
+        row.StartAt > 0 && row.StartAt < utc.AddHours(4).Date.AddHours(-4).Ticks;
+
+    internal static void AdvanceDay(User user, DateTime utc)
     {
-        int day = user.GetDateDay();
+        var date = utc.AddHours(4);
+        int day = date.Year * 10000 + date.Month * 100 + date.Day;
         if (user.UserDispatchData.Today == day) return;
         var rows = user.UserDispatchData.dispatchDatas ??= [];
         rows.RemoveAll(r => r.IsRun != 1);
         var running = rows.Select(r => r.Tid).ToHashSet();
         user.SelectableDispatchData.RemoveAll(r => !running.Contains(r.SelectTid));
         user.DispatchClearList.Clear();
+        user.DispatchCarryClaims.Clear();
         user.DispatchResetCount = 0;
         user.UserDispatchData.Today = day;
     }
@@ -81,11 +87,14 @@ public class DispatchHelper
         if (!boards.Any(b => b.DispatchType == DispatchType.Dispatch))
             throw new BadHttpRequestException("Dispatch board configuration is unavailable.", 400);
         user.ResetableData.DispatchCount = boards.Sum(b => Capacity(user, b));
-        AdvanceDay(user);
+        AdvanceDay(user, now);
         var rows = user.UserDispatchData.dispatchDatas ?? [];
         var definitions = GameData.Instance.DispatchTable;
         var claimed = user.DispatchClearList.ToHashSet();
         var kept = rows.Where(r => r.IsRun == 1).DistinctBy(r => r.Tid).ToList();
+        var active = kept.Select(r => r.Tid).ToHashSet();
+        foreach (int tid in user.DispatchTeams.Keys.Where(t => !active.Contains(t)).ToArray())
+            user.DispatchTeams.Remove(tid);
         var occupied = claimed.Concat(kept.Select(r => r.Tid)).ToHashSet();
         foreach (var board in boards)
         {
@@ -115,13 +124,15 @@ public class DispatchHelper
                 var candidates = available.Where(d => d.DispatchGroup == group.DispatchGroup).ToArray();
                 var alternatives = candidates.Where(d => d.Id != oldTid).ToArray();
                 if (alternatives.Length > 0) candidates = alternatives;
-                var chosen = candidates[Random.Shared.Next(candidates.Length)];
+                var chosen = candidates[0].SelectType == SelectType.Select
+                    ? candidates.MinBy(c => c.SelectOrder)!
+                    : candidates[Random.Shared.Next(candidates.Length)];
                 occupied.Add(chosen.Id);
                 kept.Add(new NetUserDispatchData { Tid = chosen.Id, StartAt = now.Ticks, EndAt = now.AddMinutes(chosen.TimeMin).Ticks });
             }
         }
         user.UserDispatchData.dispatchDatas = kept;
-        var visible = kept.Select(r => r.Tid).Concat(claimed).ToHashSet();
+        var visible = kept.Select(r => r.Tid).ToHashSet();
         user.SelectableDispatchData.RemoveAll(r => !visible.Contains(r.SelectTid));
     }
 
@@ -148,6 +159,7 @@ public class DispatchHelper
         }
         var response = new ResResetDispatchList { DispatchResetCount = user.DispatchResetCount };
         response.DispatchList.AddRange(user.UserDispatchData.dispatchDatas.Select(r => r.Clone()));
+        response.SelectableDispatchList.AddRange(DispatchRoster.Selections(user));
         response.Currencies.AddRange(user.Currency.Select(c => new NetUserCurrencyData { Type = (int)c.Key, Value = c.Value }));
         return response;
     }

@@ -1,4 +1,5 @@
-﻿using EpinelPS.Utils;
+﻿using EpinelPS.LobbyServer.Mission;
+using EpinelPS.LobbyServer.Outpost.Dispatch;
 
 namespace EpinelPS.LobbyServer.Outpost.Dispatch;
 
@@ -7,15 +8,16 @@ public class DeleteDispatch : LobbyMessage
 {
     protected override async Task HandleAsync()
     {
-        ReqDeleteDispatchSelection req = await ReadData<ReqDeleteDispatchSelection>();
-
-        ResDeleteDispatchSelection response = new();
-
-        Logging.WriteLine($"List {req.SelectableDispatchList}",LogType.Info);
-        
-        
-
-        // TODO
+        var req = await ReadData<ReqDeleteDispatchSelection>();
+        var user = GetUser();
+        var response = MissionProgressDelivery.Apply(user, () =>
+        {
+            var now = DateTime.UtcNow;
+            DispatchHelper.PrepareBoard(user, now);
+            foreach (var entry in req.SelectableDispatchList)
+                DispatchRoster.DeleteSelection(user, entry.DispatchGroupId, entry.SlotId, now);
+            return new ResDeleteDispatchSelection();
+        });
         await WriteDataAsync(response);
     }
 }

@@ -21,6 +21,7 @@ public class GetCharacterData : LobbyMessage
                 Default = new()
                 {
                     Csn = item.Csn,
+                    DispatchTid = user.ActiveDispatch(item.Csn),
                     Skill1Lv = item.Skill1Lvl,
                     Skill2Lv = item.Skill2Lvl,
                     CostumeId = item.CostumeId,

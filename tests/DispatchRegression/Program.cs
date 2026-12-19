@@ -110,16 +110,114 @@ await Run("daily rollover preserves unfinished tasks while refreshing only avail
     Check(user.UserDispatchData.dispatchDatas.Any(expected.Equals) && user.DispatchClearList.Count == 0 && user.DispatchResetCount == 0,
         "rollover lost a running task or retained yesterday's counters");
 });
-await Run("claiming yesterday's task before the first board read still consumes today's slot", async () =>
+await Run("claiming an overnight task before the first board read immediately restores its slot", async () =>
 {
     var user = Reset();
     user.UserDispatchData.Today = 20260101;
     var running = user.UserDispatchData.dispatchDatas[0];
     running.IsRun = 1;
+    running.StartAt = DateTime.UtcNow.AddDays(-1).Ticks;
     running.EndAt = DateTime.UtcNow.AddMinutes(-1).Ticks;
     await Send<ResObtainDispatchReward>("/outpost/obtaindispatchreward", new ReqObtainDispatchReward { TidList = { running.Tid } });
-    Check((await Get()).DispatchList.Count == 9 && user.DispatchClearList.Contains(running.Tid),
-        "the first read erased a claim made after rollover and recreated its slot");
+    Check((await Get()).DispatchList.Count == 10 && !user.DispatchClearList.Contains(running.Tid),
+        "a prior-day claim consumed a new daily slot");
+});
+await Run("all fifteen overnight rewards restore the full current board without paying twice", async () =>
+{
+    var user = Reset();
+    user.CompletedTacticAcademyLessons = [1001,1002,1003,2001,2002,2003,3001,3002,3003,3004,4001,4002,4003,
+        5001,5002,5003,5004,6001,6002,6003,7001,7002,7003,8001,8002,8003,8004,9001,9002,9003,9004,
+        10001,10002,11001,11002,11003,12001,12002,13001,13002,13003];
+    int[] tids = [85,213,102,119,114,217,162,216,65,90,30040,30043,30037,30024,40005];
+    var start = DateTime.UtcNow.AddDays(-2);
+    user.UserDispatchData.Today = 20000101;
+    user.UserDispatchData.dispatchDatas = tids.Select(t => new NetUserDispatchData
+        { Tid = t, StartAt = start.Ticks, EndAt = start.AddMinutes(data.DispatchTable[t].TimeMin).Ticks, IsRun = 1 }).ToList();
+    var request = new ReqObtainDispatchReward();
+    request.TidList.AddRange(tids);
+    Board((await Get()).DispatchList, 10, 4, 1);
+    var response = await Send<ResObtainDispatchReward>("/outpost/obtaindispatchreward", request);
+    Board(response.DispatchList, 10, 4, 1);
+    Check(response.DispatchList.All(r => r.IsRun == 0) && user.DispatchClearList.Count == 0 &&
+        user.DispatchCarryClaims.Count == 15, "old slots blocked the current day");
+    dbType.GetMethod("Reload")!.Invoke(null, null);
+    var before = Snapshot();
+    await Send<ResObtainDispatchReward>("/outpost/obtaindispatchreward", request);
+    Check(JToken.DeepEquals(before, Snapshot()), "replay after reload regenerated tasks or rewards");
+});
+await Run("all dispatch, single retry and cancel retain and release the assigned characters", async () =>
+{
+    var u = Reset();
+    u.Characters.Add(new CharacterModel { Csn = 11, Tid = 328202 });
+    var req = new ReqRunDispatchList { DispatchData = { new NetDispatchData { Tid = 8, CsnList = { 11 } } } };
+    await Send<ResRunDispatchList>("/outpost/rundispatchlist", req);
+    var original = (await Get()).DispatchList.Single(r => r.Tid == 8);
+    await Send<ResRunDispatchList>("/outpost/rundispatchlist", req);
+    var replay = await Send<ResRunDispatch>("/outpost/rundispatch", new ReqRunDispatch { Tid = 8, CsnList = { 11 } });
+    Check(original.Equals(replay.DispatchData) && u.ActiveDispatch(11) == 8 &&
+        original.EndAt - original.StartAt == TimeSpan.FromMinutes(data.DispatchTable[8].TimeMin).Ticks, "timer changed");
+    await Send<ResCancelDispatch>("/outpost/canceldispatch", new ReqCancelDispatch { Tid = 8 });
+    Check(u.ActiveDispatch(11) == 0 && (await Get()).DispatchList.Single(r => r.Tid == 8).IsRun == 0, "cancel failed");
+});
+await Run("invalid teams and unavailable tasks reject the whole batch", async () =>
+{
+    var u = Reset();
+    u.Characters.AddRange([new CharacterModel { Csn = 11, Tid = 328202 }, new CharacterModel { Csn = 12, Tid = 230001 }]);
+    u.UserDispatchData.dispatchDatas[1].Tid = 85;
+    await Get();
+    foreach (var invalid in new NetDispatchData[] {
+        new() { Tid = 8, CsnList = { 12 } }, new() { Tid = 8, CsnList = { 9999 } },
+        new() { Tid = 40005, CsnList = { 11 } }, new() { Tid = 85, CsnList = { 11, 11 } },
+        new() { Tid = 85, CsnList = { 11, 12 } }, new() { Tid = 8 } })
+    {
+        var snapshot = Snapshot();
+        try
+        {
+            await Send<ResRunDispatchList>("/outpost/rundispatchlist", new ReqRunDispatchList { DispatchData = { invalid } });
+            throw new Exception("invalid dispatch accepted");
+        }
+        catch (BadHttpRequestException) { }
+        Check(JToken.DeepEquals(snapshot, Snapshot()), "invalid dispatch changed the save");
+    }
+    u.Characters.Add(new CharacterModel { Csn = 13, Tid = 110004 });
+    var before = Snapshot();
+    try
+    {
+        await Send<ResRunDispatchList>("/outpost/rundispatchlist", new ReqRunDispatchList
+        {
+            DispatchData = { new NetDispatchData { Tid = 8, CsnList = { 11 } }, new NetDispatchData { Tid = 85, CsnList = { 11, 13 } } }
+        });
+        throw new Exception("same character used twice");
+    }
+    catch (BadHttpRequestException) { }
+    Check(JToken.DeepEquals(before, Snapshot()), "earlier task was not rolled back");
+});
+await Run("favorite item selection uses the matching character, can be cleared and pays only the selected reward", async () =>
+{
+    var u = Reset();
+    u.CompletedTacticAcademyLessons.Add(13003);
+    u.Characters.AddRange([new CharacterModel { Csn = 11, Tid = 328202 }, new CharacterModel { Csn = 12, Tid = 110004 }]);
+    await Get();
+    Task<ResRunDispatch> Choose(long csn) => Send<ResRunDispatch>("/outpost/rundispatch",
+        new ReqRunDispatch { Tid = 40005, CsnList = { csn } });
+    try { await Choose(11); throw new Exception("incorrect favorite character accepted"); }
+    catch (BadHttpRequestException) { }
+    await Choose(12);
+    var selected = (await Get()).SelectableDispatchList.Single();
+    Check(selected.DispatchGroupId == 71000 && selected.SelectTid == 40005 && selected.IsRun, "selection missing");
+    var clear = new ReqDeleteDispatchSelection { SelectableDispatchList = {
+        new ReqDeleteDispatchSelection.Types.NetDispatchSelectSlotData { DispatchGroupId = 71000, SlotId = 0 } } };
+    await Send<ResDeleteDispatchSelection>("/outpost/dispatch/deleteselect", clear);
+    Check((await Get()).SelectableDispatchList.Single().IsRun, "deleted running favorite");
+    await Send<ResCancelDispatch>("/outpost/canceldispatch", new ReqCancelDispatch { Tid = 40005 });
+    await Send<ResDeleteDispatchSelection>("/outpost/dispatch/deleteselect", clear);
+    Check((await Get()).SelectableDispatchList.Count == 0 && u.ActiveDispatch(12) == 0, "selection not cleared");
+    await Choose(12);
+    u.UserDispatchData.dispatchDatas.Single(r => r.Tid == 40005).EndAt = DateTime.UtcNow.AddSeconds(-1).Ticks;
+    var result = await Send<ResObtainDispatchReward>("/outpost/obtaindispatchreward", new ReqObtainDispatchReward { TidList = { 40005 } });
+    Check(result.Reward.Item.Count > 0 && result.SelectableDispatchList.Count == 0 && u.DispatchClearList.Contains(40005) &&
+        u.ActiveDispatch(12) == 0, "incorrect favorite claim");
+    Board(result.DispatchList, 10, 0, 0);
 });
 await Run("reset rolls the current board probabilities and preserves running and claimed tasks", async () =>
 {
@@ -198,11 +296,12 @@ await Run("dispatch start, cancel and read wait for the same player lock as rese
 {
     var user = Reset();
     await Get();
+    user.Characters.Add(new CharacterModel { Csn = 11, Tid = 328202 });
     int tid = user.UserDispatchData.dispatchDatas[0].Tid;
     foreach (var request in new (string Route, IMessage Body)[] {
-        ("/outpost/rundispatch", new ReqRunDispatch { Tid = tid }),
+        ("/outpost/rundispatch", new ReqRunDispatch { Tid = tid, CsnList = { 11 } }),
         ("/outpost/canceldispatch", new ReqCancelDispatch { Tid = tid }),
-        ("/outpost/rundispatchlist", new ReqRunDispatchList { DispatchData = { new NetDispatchData { Tid = tid } } }),
+        ("/outpost/rundispatchlist", new ReqRunDispatchList { DispatchData = { new NetDispatchData { Tid = tid, CsnList = { 11 } } } }),
         ("/outpost/dispatch/get", new ReqGetDispatchList()) })
     {
         using var started = new ManualResetEventSlim();

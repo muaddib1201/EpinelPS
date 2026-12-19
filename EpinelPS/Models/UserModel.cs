@@ -262,6 +262,11 @@ public class User
     public int DispatchResetCount { get; set; } = 0;
     public List<int> DispatchClearList { get; set; } = [];
     public List<NetSelectableDispatchData> SelectableDispatchData { get; set; } = [];
+    public Dictionary<int, List<long>> DispatchTeams { get; set; } = [];
+    public bool ShouldSerializeDispatchTeams() => DispatchTeams.Count != 0;
+    public List<int> DispatchCarryClaims { get; set; } = [];
+    public bool ShouldSerializeDispatchCarryClaims() => DispatchCarryClaims.Count != 0;
+    public int ActiveDispatch(int csn) => DispatchTeams.FirstOrDefault(pair => pair.Value.Contains(csn)).Key;
     public DispatchData UserDispatchData { get; set; } = new();
 
     [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]

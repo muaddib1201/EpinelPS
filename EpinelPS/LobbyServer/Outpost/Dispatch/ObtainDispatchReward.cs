@@ -20,19 +20,21 @@ public class ObtainDispatchReward : LobbyMessage
 
     private static ResObtainDispatchReward Obtain(User user, ReqObtainDispatchReward req)
     {
-        DispatchHelper.AdvanceDay(user);
+        var utc = DateTime.UtcNow;
+        DispatchHelper.AdvanceDay(user, utc);
         ResObtainDispatchReward response = new();
         NetRewardData rewardData = new();
         List<NetUserDispatchData> dispatchDatas = user.UserDispatchData.dispatchDatas ??= [];
         var completed = new List<DispatchRecord>();
-        long now = DateTime.UtcNow.Ticks;
+        long now = utc.Ticks;
 
         foreach (var item in req.TidList.Distinct())
         {
             if (!GameData.Instance.DispatchTable.TryGetValue(item, out var dispatch))
                 throw new BadHttpRequestException("Unknown dispatch.", 400);
             var running = dispatchDatas.FirstOrDefault(d => d.Tid == item);
-            if (running == null && user.DispatchClearList.Contains(item)) continue;
+            if (user.DispatchClearList.Contains(item) ||
+                (user.DispatchCarryClaims.Contains(item) && (running == null || running.IsRun != 1 || running.EndAt > now))) continue;
             if (running == null || running.IsRun != 1 || running.EndAt <= 0 || running.EndAt > now)
                 throw new BadHttpRequestException("Dispatch is not complete.", 400);
             completed.Add(dispatch);
@@ -42,8 +44,11 @@ public class ObtainDispatchReward : LobbyMessage
             int item = dispatch.Id;
             int rewardid = dispatch.RewardId;
             PassHelper.RewardsForUser(user, ref rewardData, rewardid);
-            user.AddUnique(user.DispatchClearList, item);
-            user.UserDispatchData.dispatchDatas.RemoveAll(x => x.Tid == item);
+            var row = dispatchDatas.First(r => r.Tid == item);
+            // A carried task earns its reward once without consuming today's quota.
+            user.AddUnique(DispatchHelper.PreviousDay(row, utc) ? user.DispatchCarryClaims : user.DispatchClearList, item);
+            user.DispatchTeams.Remove(item);
+            user.SelectableDispatchData.RemoveAll(s => s.SelectTid == item);
             dispatchDatas.RemoveAll(x => x.Tid == item);
 
             user.AddTrigger(Trigger.SendDispatch, 1, 0);
@@ -51,11 +56,10 @@ public class ObtainDispatchReward : LobbyMessage
         }
 
 
-        List<NetSelectableDispatchData> dispatchtable = user.SelectableDispatchData.Where(x => user.DispatchClearList.Contains(x.SelectTid)).ToList();
-
+        DispatchHelper.PrepareBoard(user, utc);
         response.Reward = rewardData;
-        response.DispatchList.AddRange(dispatchDatas);
-        response.SelectableDispatchList.AddRange(dispatchtable);
+        response.DispatchList.AddRange(user.UserDispatchData.dispatchDatas.Select(r => r.Clone()));
+        response.SelectableDispatchList.AddRange(DispatchRoster.Selections(user));
 
         return response;
     }

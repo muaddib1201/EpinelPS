@@ -14,6 +14,7 @@ public class GetDispatchList : LobbyMessage
             DispatchHelper.PrepareBoard(user, DateTime.UtcNow);
             var result = new ResGetDispatchList { DispatchResetCount = user.DispatchResetCount };
             result.DispatchList.AddRange(user.UserDispatchData.dispatchDatas.Select(r => r.Clone()));
+            result.SelectableDispatchList.AddRange(DispatchRoster.Selections(user));
             return result;
         });
         await WriteDataAsync(response);
