@@ -136,6 +136,18 @@ internal static class ChampionBuildChecks
             var fights = Enumerable.Range(0, 60).Select(i => ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400, own, rival)).ToArray();
             double median = fights.Select(f => f.Duration / 1000d).Order().ElementAt(30);
             var seen = fights.SelectMany(f => f.Events).Select(e => e.Amount).ToHashSet();
+            foreach (int missing in hits.Where(h => !seen.Contains(h)))
+            {
+                var before = Enumerable.Range(0, 60).Select(i => ChampionBattle.Run(BitConverter.GetBytes(i), 1, 400,
+                    own, rival, null, ChampionBattle.TimingRules)).FirstOrDefault(r => r.Events.Any(e => e.Amount == missing));
+                if (before == null) continue;
+                var reference = before.Events.First(e => e.Amount == missing);
+                Console.WriteLine($"TRACE v4 {reference} caster {before.Units[reference.Source].Tid} victim {before.Units[reference.Target].Tid}");
+                foreach (var result in new[]{before,fights[0]})
+                    Console.WriteLine("TRACE " + string.Join(" ", result.Events.Where(e => e.Kind is CupAction.Burst or CupAction.FullBurst ||
+                        e.Source == reference.Source && e.Target == reference.Target && e.Kind == reference.Kind)
+                        .Take(20).Select(e => $"{e.Ms}:{e.Source}:{e.Kind}:{e.Amount}")));
+            }
             Check(fights.Count(f => f.RedWon == won) >= 57 && Math.Abs(median - seconds) < 1 && hits.All(seen.Contains),
                 $"client fights with {name} are reproduced ({median:0.0} of {seconds:0.0} s{string.Concat(hits.Where(h => !seen.Contains(h)).Select(h => $", no hit of {h}"))})");
         }
