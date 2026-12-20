@@ -57,7 +57,12 @@ internal static class ChampionTimingChecks
         int baseline = FirstShot();
         Check(baseline - FirstShot(492,492,345,433) == 166 && baseline - FirstShot(433,433,433,463) == 200,
             "gear options shorten the first rocket by 166 and 200 ms");
-        var missingThird = Fight(Line(jackal,1,2),idle,ChampionBattle.TimingRules);
+        // Use a natural stage II caster. Jackal's own ultimate routes to II even
+        // when put in an artificial stage II slot.
+        int noah = db.CharacterTable.Values.First(x => x.IsVisible && x.ResourceId == 232 && x.UltiSkillId > 0).Id;
+        var twoStages = Line(jackal,1,1);
+        twoStages.Slots[1] = twoStages.Slots[1] with { Tid = noah, Burst = 2 };
+        var missingThird = Fight(twoStages,idle,ChampionBattle.TimingRules);
         var second = missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst && e.Amount == 2);
         Check(missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0).Ms ==
             second.Ms + 10000, "stage II replaces the first timeout when stage III is unavailable");
