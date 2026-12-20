@@ -82,6 +82,8 @@ internal static class ChampionTimingChecks
             CupReplay.Unpack(latest.Pack()).Events.SequenceEqual(latest.Events),"v5 replay packing and determinism");
         var chain = Fight(twoStages,idle,ChampionBattle.ImpactRules);
         var steps = chain.Events.Where(e=>e.Kind==CupAction.Burst && e.Source<5).Take(2).ToArray();
+        var filled = chain.Events.First(e=>e.Kind==CupAction.Gauge && e.Source<5 && e.Amount==10000);
+        Check(Math.Abs(steps[0].Ms-filled.Ms-433)<=1,"first burst follows gauge fill after 26 frames");
         Check(steps.Length==2 && Math.Abs(steps[1].Ms - steps[0].Ms - 533)<=1,
             "stage II follows I after 32 frames");
         Check(chain.Events.Any(e=>e.Kind==CupAction.Immune && e.Source==1 && e.Ms==steps[1].Ms+100),
@@ -89,6 +91,12 @@ internal static class ChampionTimingChecks
         Check(chain.Events.Any(e => e.Kind == CupAction.Gauge && e.Source == 1 && e.Amount == 0 &&
             e.Ms == steps[1].Ms+10000), "delayed effect does not shift the chain deadline");
         int Unit(int rid) => db.CharacterTable.Values.First(x=>x.IsVisible && x.ResourceId==rid && x.UltiSkillId>0).Id;
+        var stars = Line(jackal,3,3);
+        stars.Slots[2] = stars.Slots[2] with { Tid=Unit(17), Training=new(0,10,10,10) };
+        var starReport = new ChampionBattle.CupTally[10];
+        ChampionBattle.Run([4,2,1],1,400,stars,idle,starReport,ChampionBattle.ImpactRules);
+        Check(starReport[0].StarGauge > 0 && starReport[0].StarGauge % 840 == 0,
+            "Star Anis adds 0.084 percent per contact to a different weapon");
         var shielded = Line(Unit(80),2,2);
         var shieldFight = Fight(stalled,shielded,ChampionBattle.ImpactRules);
         Check(shieldFight.Events.Where(e=>e.Kind==CupAction.Shield && e.Source==5).Select(e=>e.Target).Distinct().Count()==5 &&
@@ -106,6 +114,9 @@ internal static class ChampionTimingChecks
         Check(roseFight.Events.Any(e=>e.Kind==CupAction.Down && e.Target>=5 &&
             roseFight.Events.Any(x=>x.Ms==e.Ms && x.Source==4 && x.Kind==CupAction.AttackUp)),
             "Rosanna observes an opposing death");
+        Check(roseFight.Events.Any(e=>e.Kind==CupAction.Down && e.Target>=5 &&
+            roseFight.Events.Any(x=>x.Ms==e.Ms && x.Source==4 && x.Kind==CupAction.Gauge && x.Amount>=3654)),
+            "Rosanna gains gauge on an enemy death");
         Check(Enumerable.Range(0,12).Any(seed =>
         {
             var report = new ChampionBattle.CupTally[10];

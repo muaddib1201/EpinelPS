@@ -178,7 +178,7 @@ internal sealed partial class ChampionBattle
     internal sealed class CupTally
     {
         public int Shots, Hits, Crits, BodyHits, CoverHits, MissedRockets, RocketContacts, JackalProcs;
-        public long Dealt, BodyDamage, CoverDamage, Energy;
+        public long Dealt, BodyDamage, CoverDamage, Energy, StarGauge;
     }
 
     public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>

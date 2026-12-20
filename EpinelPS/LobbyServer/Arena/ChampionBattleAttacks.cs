@@ -98,12 +98,34 @@ internal sealed partial class ChampionBattle
     {
         var t = teams[u.Side];
         if (t.Step != 0 || hits <= 0) return;
-        int gain = (u.Detailed ? fired ?? u.Shot : u.BaseShot).BurstEnergyPershot * hits;
-        if (t.Cycles == 0) gain += Percent(gain, u.Stat(F.FirstBurstGaugeSpeedUp));
+        int baseGain = (u.Detailed ? fired ?? u.Shot : u.BaseShot).BurstEnergyPershot * hits;
+        int gain = baseGain;
+        if (t.Cycles == 0)
+        {
+            int speed = u.Stat(F.FirstBurstGaugeSpeedUp);
+            // Star Anis's portion is based on her own weapon, independent
+            // of the recipient's weapon and the Quantum cube. A fixed gauge
+            // injection never runs through this per-contact calculation.
+            if (impacts && speed != 0)
+                foreach (var bonus in u.Buffs.Values)
+                    if (bonus.Row.FunctionType == F.FirstBurstGaugeSpeedUp &&
+                        bonus.Source.Row.ResourceId == 17 && bonus.Row.FunctionTarget == FunctionTarget.AllCharacter)
+                    {
+                        speed -= bonus.Amount;
+                        int extra = Percent(bonus.Source.BaseShot.BurstEnergyPershot,bonus.Amount) * hits;
+                        u.Tally.StarGauge += extra;
+                        gain += extra;
+                    }
+            gain += Percent(baseGain,speed);
+        }
         int before = t.Energy;
         t.Energy = Math.Clamp(t.Energy + gain,0,Gauge);
         u.Tally.Energy += t.Energy - before;
-        if (impacts && t.Energy == Gauge) TryBurst(u.Side);
+        if (impacts && t.Energy == Gauge)
+        {
+            Log(CupAction.Gauge,u,u,10000);
+            TryBurst(u.Side);
+        }
     }
 
     Fighter? Target(Fighter u)
