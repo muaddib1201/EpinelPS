@@ -102,7 +102,7 @@ internal sealed partial class ArenaService
         int wins = 0, needed = cup.TeamCount / 2 + 1;
         for (int r = 1; r <= cup.TeamCount; r++)
         {
-            var fight = ChampionBattle.Run(match.Id, r, cup.Level, a, b);
+            var fight = ChampionBattle.Run(match.Id, r, cup.Level, a, b, null, cup.Rules);
             if (fight.RedWon) wins++;
             match.Rounds.Add(new(r, fight.Units.Take(5).Sum(u => u.Power), fight.Units.Skip(5).Sum(u => u.Power),
                 fight.RedWon ? match.Red : match.Blue) { Recording = fight.Pack() });

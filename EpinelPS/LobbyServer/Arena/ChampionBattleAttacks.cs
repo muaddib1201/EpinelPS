@@ -18,8 +18,39 @@ internal sealed partial class ChampionBattle
     static int StartRate(Fighter u) => Math.Max(60,u.Shot.RateOfFire) +
         (u.Detailed && u.Shot.WeaponType == W.MG ? u.Shot.RateOfFireChangePershot : 0);
 
+    // Synergy arena guide 4.4: for a one-second charge, group equal modifiers
+    // before rounding to whole percent. The guide displays 60 Hz frames in pairs.
+    internal static int SavedChargeFrames(IEnumerable<int> speedBasisPoints)
+    {
+        int speed = speedBasisPoints.GroupBy(x => x).Sum(g => (int)Math.Round(g.Sum() / 100d, MidpointRounding.AwayFromZero));
+        int frames = (Math.Clamp(speed, 0, 100) * 6 + 5) / 10;
+        return frames + (frames & 1);
+    }
+
+    static int ChargeDuration(Fighter u)
+    {
+        int delta = u.Stat(F.StatChargeTime);
+        if (delta <= -10000) return 0;
+        if (delta >= 0) return 1000 + delta / 10;
+        var permanent = u.Upgrades.Where(f => f.FunctionType == F.StatChargeTime).Select(f => -(int)f.FunctionValue);
+        var temporary = u.Buffs.Values.Where(b => b.Row.FunctionType == F.StatChargeTime)
+            .SelectMany(b => Enumerable.Repeat(-b.Amount / b.Stacks, b.Stacks));
+        return 1000 - SavedChargeFrames(permanent.Concat(temporary)) * 1000 / 60;
+    }
+
+    void AccelerateCharge(Fighter u)
+    {
+        if (!timed || u.ChargeMs == 0 || u.Next <= now || u.ReloadUntil != 0) return;
+        int duration = ChargeDuration(u);
+        if (duration >= u.ChargeMs) return;
+        // Only remove time still outstanding, keeping the progress already made.
+        u.Next = Math.Max(now, u.Next - (u.ChargeMs - duration));
+        u.ChargeMs = duration;
+    }
+
     int Interval(Fighter u, bool first)
     {
+        u.ChargeMs = 0;
         int rate = u.ChangedRate > 0 ? u.ChangedRate : u.Rpm;
         if (first && !u.Detailed && u.Shot.WeaponType == W.MG) rate = Math.Max(rate, 600);
         rate += Percent(rate, u.Stat(F.StatRateOfFire));
@@ -31,6 +62,11 @@ internal sealed partial class ChampionBattle
             {
                 int fixedCharge = u.Stat(F.FixStatChargeTime)-100000;
                 charge = fixedCharge < 0 ? -fixedCharge : u.LockOn != null ? charge+fixedCharge : fixedCharge;
+            }
+            if (timed && charge == 100 && !u.Has(F.FixStatChargeTime) && u.Shot.WeaponType is W.SR or W.RL)
+            {
+                u.ChargeMs = ChargeDuration(u);
+                return u.ChargeMs + u.Shot.SpotFirstDelay * 10 + 1000 / 60;
             }
             charge += Percent(charge, u.Stat(F.StatChargeTime));
             // Detailed: raising the weapon takes as long as before any other shot, then one frame to fire.
@@ -65,7 +101,11 @@ internal sealed partial class ChampionBattle
         };
         // The weapon table names its arena order; units without one work from the front.
         if (u.Detailed) reverse = u.Shot.PreferTargetArena == P.ReverseSlotOrder;
-        if (u.Has(F.Taunt))
+        // Synergy 2.3: both sides use lineup order, irrespective of the mirrored display.
+        if (timed) reverse = u.Shot.WeaponType == W.SR;
+        if (timed && u.Redirect is { Hp: > 0 } forced && u.Has(F.Taunt))
+            return u.Aim = forced;
+        if (!timed && u.Has(F.Taunt))
             foreach (var effect in u.Buffs.Values)
                 if (effect.Row.FunctionType == F.Taunt && effect.Source.Hp > 0 && effect.Source.Side != u.Side)
                     return effect.Source;
@@ -78,13 +118,21 @@ internal sealed partial class ChampionBattle
         {
             var x = units[(1-u.Side)*5 + (reverse ? 4-i : i)];
             if (x.Hp == 0) continue;
-            if (x.Decoy > 0 && !u.Detailed || x.Has(F.Attention)) return x;
+            if (x.Decoy > 0 && !u.Detailed || x.Has(F.Attention))
+            {
+                if (timed) u.Aim = u.Redirect = x;
+                return x;
+            }
             // Weapons pass over a unit while its decoy stands. Only one that was in their sights when the decoy
             // appeared stays there, and the decoy takes the shots. Shotguns never pass over it: the pellets that
             // two client fights did not report are exactly those that a decoy would have taken.
             if (x.Has(F.Hide) || u.Detailed && x.Decoy > 0 && x != u.Aim && u.Shot.WeaponType != W.SG) hidden ??= x;
             else best ??= x;
         }
+        // Expiration alone does not turn the weapon back to the first slot.
+        if (timed && u.Redirect is { Hp: > 0 } previous && !previous.Has(F.Hide))
+            return u.Aim = previous;
+        u.Redirect = null;
         return u.Aim = best ?? hidden;
     }
 
@@ -95,6 +143,7 @@ internal sealed partial class ChampionBattle
 
     void Fire(Fighter u)
     {
+        u.ChargeMs = 0;
         u.Next = now + 100;
         if (u.ReloadUntil > 0)
         {

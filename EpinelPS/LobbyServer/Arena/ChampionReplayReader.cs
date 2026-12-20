@@ -13,7 +13,7 @@ internal sealed partial class ArenaService
         ChampionRound result;
         ChampionLineup a, b;
         string red, blue;
-        int level;
+        int level, rules;
         lock (JsonDb.SaveLock)
         {
             var cup = JsonDb.Instance.Arena?.Championship;
@@ -23,6 +23,7 @@ internal sealed partial class ArenaService
             match = m;
             result = r;
             level = cup.Level;
+            rules = cup.Rules;
             var left = Seed(cup, m.Red);
             var right = Seed(cup, m.Blue);
             a = Lineup(left, StageFor(m));
@@ -32,7 +33,7 @@ internal sealed partial class ArenaService
         }
         bool won = result.Winner == match.Red;
         var fight = result.Recording == null
-            ? ChampionBattle.Run(match.Id, round, level, a, b)
+            ? ChampionBattle.Run(match.Id, round, level, a, b, null, rules)
             : CupReplay.Unpack(result.Recording);
         if (fight.Round != round || (result.Recording != null && fight.RedWon != won))
             throw new InvalidDataException("Replay disagrees with stored result");

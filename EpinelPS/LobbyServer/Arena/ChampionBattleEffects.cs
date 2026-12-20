@@ -159,6 +159,9 @@ internal sealed partial class ChampionBattle
         if (Sustained(source,f))
             duration = f.DurationType == DurationType.TimeSecBattles ? Limit : duration + 1;   // the last second still counts
         if (duration < Limit) Later(duration, () => Remove(v, id, buff));
+        if (f.FunctionType == F.StatChargeTime) AccelerateCharge(v);
+        if (timed && f.FunctionType == F.Taunt && source.Side != v.Side)
+            v.Redirect = source; // latest application wins, even when a group is refreshed
         if (f.FunctionType == F.Stun) v.Stun = Math.Max(v.Stun, now + duration);
         CupAction? log = f.FunctionType switch
         {
@@ -234,6 +237,7 @@ internal sealed partial class ChampionBattle
             case F.Resurrection:
                 if (v.Hp != 0) break;
                 v.Hp = Math.Clamp(Percent(v.MaxHp,value),1,v.MaxHp);
+                v.ChargeMs = 0;
                 v.Next = now + 250;
                 v.Stun = 0;
                 teams[v.Side].Alive++;

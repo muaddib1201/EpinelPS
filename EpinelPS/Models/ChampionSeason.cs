@@ -16,7 +16,7 @@ public sealed class ChampionSeason
     // Frozen NPC profiles shared by qualifying groups and spectator pages.
     public List<ChampionSeed>? ExhibitionPlayers { get; set; }
     public int Level { get; set; }
-    // 0: lineups carry level, limit break and skills only. 3: they also freeze equipment and other upgrades.
+    // 0: lineups carry level, limit break and skills only. 3: frozen builds. 4: arena timing and targeting.
     // Fixed when the season is created, so both sides of every match use the same rules.
     [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
     public int Rules { get; set; }

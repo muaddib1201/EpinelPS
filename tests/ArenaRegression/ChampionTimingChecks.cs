@@ -1,0 +1,46 @@
+using EpinelPS.Data;
+using EpinelPS.LobbyServer.Arena;
+using EpinelPS.Models;
+
+internal static class ChampionTimingChecks
+{
+    public static void Run(GameData db)
+    {
+        void Check(bool ok, string what)
+        {
+            if (!ok) throw new Exception("CUP timing: " + what);
+            Console.WriteLine("PASS: CUP timing " + what);
+        }
+        // Observations in https://nikke-synergy.com/arena-guide sections 2.3 and 4.3-4.4.
+        Check(ChampionBattle.SavedChargeFrames([492,492,345,433]) == 10 &&
+            ChampionBattle.SavedChargeFrames([433,433,433,463]) == 12,
+            "identical total 17.62% yields different frames after grouping");
+        Check(ChampionBattle.SavedChargeFrames([]) == 0 && ChampionBattle.SavedChargeFrames([198]) == 2 &&
+            ChampionBattle.SavedChargeFrames([492,492,492,433]) == 12 &&
+            ChampionBattle.SavedChargeFrames([9000,2000]) == 60, "charge steps and cap");
+
+        ChampionLineup Line(int id, int first, int rest, CupBuild? build = null) => new(0,null,
+            Enumerable.Range(1,5).Select(i => new ChampionSlot(1,i,i,id,0,50000,i == 1 ? first : rest)
+                { Training = new(0,1,1,1), Build = build ?? new() }).ToList());
+        CupReplay Fight(ChampionLineup red, ChampionLineup blue, int rules) =>
+            ChampionBattle.Run([4,2,1],1,400,red,blue,null,rules);
+        var stalled = Line(203004,1,1);
+        var idle = Line(203004,3,3);
+        var fight = Fight(stalled,idle,ChampionBattle.TimingRules);
+        var start = fight.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst);
+        bool Reset(CupReplay r) => r.Events.Any(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0);
+        Check(fight.Events.Any(e => e.Source == start.Source && e.Kind == CupAction.Gauge &&
+            e.Amount == 0 && e.Ms == start.Ms+10000), "missing stage II clears the gauge ten seconds from stage I");
+        Check(fight.Events.Any(e => e.Source < 5 && e.Kind == CupAction.Burst && e.Ms > start.Ms+10000),
+            "stalled team charges again and casts a new first stage");
+        Check(!Reset(Fight(stalled,idle,ChampionBattle.BuildRules)), "v3 season retains the original chain");
+        Check(fight.Pack().SequenceEqual(Fight(stalled,idle,ChampionBattle.TimingRules).Pack()) &&
+            CupReplay.Unpack(fight.Pack()).Events.SequenceEqual(fight.Events), "v4 deterministic replay and round trip");
+
+        var sniper = Line(321004,3,3);
+        var shots = Fight(sniper,sniper,ChampionBattle.TimingRules);
+        int Target(int source) => shots.Events.First(e => e.Source == source &&
+            e.Kind is CupAction.Hit or CupAction.Critical).Target;
+        Check(Target(0) == 9 && Target(5) == 4, "both sniper teams aim at slot five");
+    }
+}

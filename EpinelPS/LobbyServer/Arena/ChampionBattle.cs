@@ -17,8 +17,10 @@ internal sealed partial class ChampionBattle
     const int Limit = 60_000, Gauge = 1_000_000;
     // Seasons from this rule set on freeze equipment, cubes, collections, bond and research with each lineup.
     internal const int BuildRules = 3;
-    // Rules a new season starts with. Detailed since the fourth calibration round (ArenaCalibration) named all 11 held-out winners.
-    internal static int SeasonRules { get; set; } = BuildRules;
+    // Keep already seeded cups on their original timing, even for rounds yet to play.
+    internal const int TimingRules = 4;
+    internal static int SeasonRules { get; set; } = TimingRules;
+    bool timed;
     readonly List<CupEvent> events = new(1024);
     readonly Fighter[] units = new Fighter[10];
     readonly Team[] teams = [new(), new()];
@@ -36,7 +38,7 @@ internal sealed partial class ChampionBattle
 
     sealed class Team
     {
-        public int Alive = 5, Energy, Step, NextBurst, Cycles, ExtraDuration;
+        public int Alive = 5, Energy, Step, NextBurst, Cycles, ExtraDuration, ChainDeadline;
     }
 
     sealed class Fighter(int index, CupUnit data, CharacterRecord row, CharacterShotRecord shot)
@@ -66,6 +68,8 @@ internal sealed partial class ChampionBattle
         public Fighter? Focus;
         // Last target of the weapon in slot order.
         public Fighter? Aim;
+        public Fighter? Redirect;
+        public int ChargeMs;
         public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
@@ -169,9 +173,9 @@ internal sealed partial class ChampionBattle
     }
 
     public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>
-        Run(id, round, level, red, blue, null);
+        Run(id, round, level, red, blue, null, SeasonRules);
 
-    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies)
+    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = TimingRules)
     {
         uint seed = BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData([.. id, (byte)round, 1]));
         var sim = new ChampionBattle { random = seed };
@@ -180,6 +184,7 @@ internal sealed partial class ChampionBattle
         var db = GameData.Instance;
         // Never mix rule sets inside one battle.
         bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
+        sim.timed = detailed && rules >= TimingRules;
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();
         int group = int.TryParse(db.GameSettings.GetValueOrDefault("ArenaStageStatIncreaseGroupId")?.Value, out var idGroup)
             ? idGroup : 0;

@@ -19,6 +19,17 @@ internal sealed partial class ChampionBattle
     // A burst skill is being cast: the next stage, and with it a full burst, has not begun yet.
     bool bursting;
 
+    // Synergy arena guide 4.3. Start the ten seconds at the previous cast,
+    // not at gauge fill. A later cast supersedes the previous deadline.
+    void EndStalledChain(Team team, Fighter caster, int deadline)
+    {
+        if (team.ChainDeadline != deadline || team.Step is 0 or 4) return;
+        team.ChainDeadline = team.Energy = team.ExtraDuration = team.NextBurst = 0;
+        EnterStep(caster.Side, 0);
+        for (int i = caster.Side * 5; i < caster.Side * 5 + 5; i++) units[i].BurstCount = 0;
+        Log(CupAction.Gauge, caster, caster, 0);
+    }
+
     void TryBurst(int side)
     {
         Team team = teams[side];
@@ -54,8 +65,14 @@ internal sealed partial class ChampionBattle
             if (u.Has(F.RepeatUseBurstStep)) next = step;
             if (next is < 1 or > 4) next = step+1;
             EnterStep(side,next);
+            if (timed && next != 4)
+            {
+                int deadline = team.ChainDeadline = now + 10_000;
+                Later(10_000, () => EndStalledChain(team, u, deadline));
+            }
             if (next == 4)
             {
+                team.ChainDeadline = 0;
                 team.Cycles++;
                 team.Energy = 0;
                 int length = Math.Clamp(u.Row.BurstDuration*10 + team.ExtraDuration,100,Limit);
