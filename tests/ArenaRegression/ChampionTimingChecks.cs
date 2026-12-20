@@ -6,6 +6,8 @@ internal static class ChampionTimingChecks
 {
     public static void Run(GameData db)
     {
+        if (Environment.GetEnvironmentVariable("NIKKE_ARENA_TRACE") == "1")
+            DescribeArenaData(db);
         void Check(bool ok, string what)
         {
             if (!ok) throw new Exception("CUP timing: " + what);
@@ -66,5 +68,22 @@ internal static class ChampionTimingChecks
         var second = missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst && e.Amount == 2);
         Check(missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0).Ms ==
             second.Ms + 10000, "stage II replaces the first timeout when stage III is unavailable");
+    }
+
+    // Inspect the frozen game tables behind the timing fixtures, without an account or network access.
+    static void DescribeArenaData(GameData db)
+    {
+        foreach (var c in db.CharacterTable.Values.Where(x => x.IsVisible && x.UltiSkillId > 0).DistinctBy(x => x.ResourceId))
+        {
+            var s = db.CharacterShots[c.ShotId];
+            Console.WriteLine($"WEAPON {c.ResourceId} {c.Id} {LocaleNameResolver.Resolve(c.NameLocalkey, "zh")} {s.WeaponType} {s.FireType} {s.SpotFirstDelay}/{s.SpotLastDelay} {s.SpotProjectileSpeed} {s.ChargeTime} {s.RateOfFire} {s.BurstEnergyPershot} {s.SpotExplosionRange} {s.MaxAmmo}/{s.ReloadTime}");
+            foreach (int id in new[] { c.Skill1Id+9, c.Skill2Id+9 })
+                if (db.StateEffects.TryGetValue(id, out var state))
+                    foreach (var key in state.Functions.Select(x=>x.Function).Concat(state.HurtFunctionIdList).Concat(state.UseFunctionIdList).Distinct())
+                        if (db.FunctionRecords.TryGetValue(key, out var f))
+                            Console.WriteLine($"PASSIVE {c.ResourceId} {key} {f.TimingTriggerType} {f.TimingTriggerValue} {f.FunctionType} {f.FunctionValue} {f.FunctionTarget}");
+        }
+        foreach (var skill in db.CharacterSkills.Values.Where(x => x.SkillType==CharacterSkillType.InstallBarrier).DistinctBy(x=>x.Id/100))
+            Console.WriteLine($"BARRIER {skill.Id} {string.Join(',',skill.SkillValueData.Take(5).Select(x=>x.SkillValue))} {skill.DurationValue}");
     }
 }
