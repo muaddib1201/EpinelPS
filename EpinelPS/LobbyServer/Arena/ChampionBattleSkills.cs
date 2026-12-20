@@ -66,43 +66,49 @@ internal sealed partial class ChampionBattle
             Trigger(u,T.OnUseBurstSkill);
             Trigger(u,T.OnBurstSkillUseNum);
             TeamTrigger(side,T.OnBurstSkillStep,u,step);
+            int castAt = now;
             void ApplyBurst(Fighter[]? locked)
             {
-                if (u.Hp <= 0) return;
-                bursting = true;
-                Cast(u,skill,burst:true,locked:locked);
-                bursting = false;
+                // Resolve stage III before awarding the full burst modifier.
+                // This also keeps delayed stage changes from affecting their own cast.
+                if (!impacts || u.Hp > 0)
+                {
+                    bursting = true;
+                    Cast(u,skill,burst:true,locked:locked);
+                    bursting = false;
+                }
+                int next = u.Has(F.ChangeChangeBurstStep) ? u.Stat(F.ChangeChangeBurstStep) : (int)u.Row.ChangeBurstStep;
+                if (u.Has(F.RepeatUseBurstStep)) next = step;
+                if (next is < 1 or > 4) next = step+1;
+                EnterStep(side,next);
+                if (timed && next != 4)
+                {
+                    int deadline = team.ChainDeadline = castAt + 10_000;
+                    Later(deadline-now, () => EndStalledChain(team, u, deadline));
+                }
+                if (next == 4)
+                {
+                    team.ChainDeadline = 0;
+                    team.Cycles++;
+                    team.Energy = 0;
+                    int length = Math.Clamp(u.Row.BurstDuration*10 + team.ExtraDuration,100,Limit);
+                    team.ExtraDuration = 0;
+                    Log(CupAction.FullBurst,u,u,length);
+                    Later(length, () =>
+                    {
+                        EnterStep(side,0);
+                        TeamTrigger(side,T.OnEndFullBurst);
+                        for (int j=5*side; j<5*side+5; j++) units[j].BurstCount = 0;
+                    });
+                }
             }
             if (impacts)
             {
+                team.ChainDeadline = 0;
                 var locked = SkillTargets(u,skill,null);
                 Later(AfterFrames(6)-now, () => ApplyBurst(locked));
             }
             else ApplyBurst(null);
-            int next = u.Has(F.ChangeChangeBurstStep) ? u.Stat(F.ChangeChangeBurstStep) : (int)u.Row.ChangeBurstStep;
-            if (u.Has(F.RepeatUseBurstStep)) next = step;
-            if (next is < 1 or > 4) next = step+1;
-            EnterStep(side,next);
-            if (timed && next != 4)
-            {
-                int deadline = team.ChainDeadline = now + 10_000;
-                Later(10_000, () => EndStalledChain(team, u, deadline));
-            }
-            if (next == 4)
-            {
-                team.ChainDeadline = 0;
-                team.Cycles++;
-                team.Energy = 0;
-                int length = Math.Clamp(u.Row.BurstDuration*10 + team.ExtraDuration,100,Limit);
-                team.ExtraDuration = 0;
-                Log(CupAction.FullBurst,u,u,length);
-                Later(length, () =>
-                {
-                    EnterStep(side,0);
-                    TeamTrigger(side,T.OnEndFullBurst);
-                    for (int j=5*side; j<5*side+5; j++) units[j].BurstCount = 0;
-                });
-            }
             return;
         }
     }

@@ -75,8 +75,8 @@ internal static class ChampionTimingChecks
         int[] Impacts(int source) => latest.Events.Where(e => e.Source == source &&
             e.Kind is CupAction.Hit or CupAction.Critical).Select(e=>e.Ms).Distinct().Take(7).ToArray();
         Console.WriteLine($"Rocket contacts at {string.Join(',',Impacts(0))} and {string.Join(',',Impacts(4))}");
-        Check(Impacts(0).Take(3).SequenceEqual(new[]{76,150,224}.Select(ChampionBattle.FrameMs)) &&
-            Impacts(4).Take(3).SequenceEqual(new[]{74,148,222}.Select(ChampionBattle.FrameMs)), "launcher slot delay, same firing period");
+        Check(Impacts(0).SequenceEqual(new[]{76,150,224,298,372,446,648}.Select(ChampionBattle.FrameMs)) &&
+            Impacts(4).SequenceEqual(new[]{74,148,222,296,370,444,646}.Select(ChampionBattle.FrameMs)), "launcher slot delay, same firing period");
         Check(tally.Sum(t=>t.JackalProcs)>0 && tally.Sum(t=>t.RocketContacts)>0, "ten-hit passive and rocket contacts");
         Check(latest.Pack().SequenceEqual(Fight(stalled,idle,ChampionBattle.ImpactRules).Pack()) &&
             CupReplay.Unpack(latest.Pack()).Events.SequenceEqual(latest.Events),"v5 replay packing and determinism");
@@ -86,6 +86,26 @@ internal static class ChampionTimingChecks
             "stage II follows I after 32 frames");
         Check(chain.Events.Any(e=>e.Kind==CupAction.Immune && e.Source==1 && e.Ms==steps[1].Ms+100),
             "Noah invulnerability begins six frames after activation");
+        Check(chain.Events.Any(e => e.Kind == CupAction.Gauge && e.Source == 1 && e.Amount == 0 &&
+            e.Ms == steps[1].Ms+10000), "delayed effect does not shift the chain deadline");
+        int Unit(int rid) => db.CharacterTable.Values.First(x=>x.IsVisible && x.ResourceId==rid && x.UltiSkillId>0).Id;
+        var shielded = Line(Unit(80),2,2);
+        var shieldFight = Fight(stalled,shielded,ChampionBattle.ImpactRules);
+        Check(shieldFight.Events.Where(e=>e.Kind==CupAction.Shield && e.Source==5).Select(e=>e.Target).Distinct().Count()==5 &&
+            shieldFight.Events.Where(e=>e.Kind==CupAction.Absorb).GroupBy(e=>(e.Source,e.Ms,e.Amount))
+                .Any(g=>g.Select(e=>e.Target).Distinct().Count()==5),"Centi barrier shares the same loss across five slots");
+        var rose = Line(jackal,3,3);
+        rose.Slots[4] = rose.Slots[4] with { Tid=Unit(280), Training=new(0,10,10,10) };
+        var roseFight = Fight(rose,Line(Unit(222),3,3),ChampionBattle.ImpactRules);
+        Check(roseFight.Events.Any(e=>e.Kind==CupAction.Down && e.Target>=5 &&
+            roseFight.Events.Any(x=>x.Ms==e.Ms && x.Source==4 && x.Kind==CupAction.AttackUp)),
+            "Rosanna observes an opposing death");
+        Check(Enumerable.Range(0,12).Any(seed =>
+        {
+            var report = new ChampionBattle.CupTally[10];
+            ChampionBattle.Run(BitConverter.GetBytes(seed),1,400,stalled,idle,report,ChampionBattle.ImpactRules);
+            return report.Any(t=>t.MissedRockets>0);
+        }), "a rocket in flight misses if its target falls");
     }
 
     // Inspect the frozen game tables behind the timing fixtures, without an account or network access.
