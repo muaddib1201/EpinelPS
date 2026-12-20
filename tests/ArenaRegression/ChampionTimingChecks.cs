@@ -44,5 +44,22 @@ internal static class ChampionTimingChecks
         int Target(int source) => shots.Events.First(e => e.Source == source &&
             e.Kind is CupAction.Hit or CupAction.Critical).Target;
         Check(Target(0) == 9 && Target(5) == 4, "both sniper teams aim at slot five");
+
+        int Option(int speed) => db.StateEffects.Keys.First(id => id is >= 7000000 and < 7100000 &&
+            CombatBuild.Functions(id).Any(f => f.FunctionType == FunctionType.StatChargeTime && f.FunctionValue == -speed));
+        int FirstShot(params int[] speeds)
+        {
+            var gear = speeds.Select((speed,i) => new CupGear(3111001 + i*100000, 5, 0, [Option(speed)])).ToList();
+            var equipped = Line(jackal,1,1,new CupBuild { Gear = gear });
+            return Fight(equipped,idle,ChampionBattle.TimingRules).Events
+                .First(e => e.Source == 0 && e.Kind is CupAction.Hit or CupAction.Critical).Ms;
+        }
+        int baseline = FirstShot();
+        Check(baseline - FirstShot(492,492,345,433) == 166 && baseline - FirstShot(433,433,433,463) == 200,
+            "gear options shorten the first rocket by 166 and 200 ms");
+        var missingThird = Fight(Line(jackal,1,2),idle,ChampionBattle.TimingRules);
+        var second = missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst && e.Amount == 2);
+        Check(missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0).Ms ==
+            second.Ms + 10000, "stage II replaces the first timeout when stage III is unavailable");
     }
 }
