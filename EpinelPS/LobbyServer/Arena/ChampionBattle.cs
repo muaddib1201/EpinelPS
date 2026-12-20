@@ -19,7 +19,16 @@ internal sealed partial class ChampionBattle
     internal const int BuildRules = 3;
     // Keep already seeded cups on their original timing, even for rounds yet to play.
     internal const int TimingRules = 4;
-    internal static int SeasonRules { get; set; } = TimingRules;
+    internal const int ImpactRules = 5;
+    internal static int SeasonRules { get; set; } = ImpactRules;
+    bool impacts;
+
+    // EX-S expresses time in sixtieths, including at 30 FPS. Round endpoints
+    // rather than every interval so repeated shots never accumulate drift.
+    internal static int FrameMs(int frame) => (frame * 1000 + 30) / 60;
+    static int Frame(int ms) => (ms * 60 + 500) / 1000;
+    int AfterFrames(int count) => FrameMs(Frame(now) + count);
+
     bool timed;
     readonly List<CupEvent> events = new(1024);
     readonly Fighter[] units = new Fighter[10];
@@ -69,7 +78,7 @@ internal sealed partial class ChampionBattle
         // Last target of the weapon in slot order.
         public Fighter? Aim;
         public Fighter? Redirect;
-        public int ChargeMs;
+        public int ChargeMs, Life;
         public readonly List<Fighter> Locked = [];
         public Fighter? Marker;
         public readonly List<Active> Actives = [];
@@ -168,14 +177,14 @@ internal sealed partial class ChampionBattle
     /// <summary>What one unit did, in the terms of the client's battle report.</summary>
     internal sealed class CupTally
     {
-        public int Shots, Hits, Crits, BodyHits, CoverHits;
+        public int Shots, Hits, Crits, BodyHits, CoverHits, MissedRockets, RocketContacts, JackalProcs;
         public long Dealt, BodyDamage, CoverDamage, Energy;
     }
 
     public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>
         Run(id, round, level, red, blue, null, SeasonRules);
 
-    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = TimingRules)
+    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = ImpactRules)
     {
         uint seed = BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData([.. id, (byte)round, 1]));
         var sim = new ChampionBattle { random = seed };
@@ -185,6 +194,7 @@ internal sealed partial class ChampionBattle
         // Never mix rule sets inside one battle.
         bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
         sim.timed = detailed && rules >= TimingRules;
+        sim.impacts = detailed && rules >= ImpactRules;
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();
         int group = int.TryParse(db.GameSettings.GetValueOrDefault("ArenaStageStatIncreaseGroupId")?.Value, out var idGroup)
             ? idGroup : 0;
@@ -231,7 +241,8 @@ internal sealed partial class ChampionBattle
             if (u.Detailed) u.Rpm = StartRate(u);
             u.Next = u.Detailed && u.Shot.ChargeTime == 0 ? u.Shot.SpotFirstDelay * 10 : Math.Max(150, Interval(u, true));
             // Shots run a tenth of a second ahead of cooldowns and of the reported battle time.
-            if (u.Detailed) u.Next -= 100;
+            if (FrameCharge(u)) u.Next = FrameMs(Frame(u.ChargeMs));
+            else if (u.Detailed) u.Next -= 100;
             if (u.Passives.TryGetValue(T.OnCheckTime, out var timers))
                 foreach (var effect in timers) Repeat(u, effect);
         }

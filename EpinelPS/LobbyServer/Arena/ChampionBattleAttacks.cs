@@ -48,6 +48,16 @@ internal sealed partial class ChampionBattle
         u.ChargeMs = duration;
     }
 
+    bool FrameCharge(Fighter u) => impacts && u.Shot.ChargeTime == 100 &&
+        u.Shot.RateOfFire == 60 && !u.Has(F.FixStatChargeTime) &&
+        (u.Shot.WeaponType == W.SR || u.Shot.WeaponType == W.RL && u.Shot.FireType == FireType.HomingProjectile);
+
+    // Standard homing rockets have a 14-frame flight plus two frames
+    // in slots 1-3. Direct, curved and sticky projectiles use other models.
+    int Travel(Fighter u) => impacts && u.Shot.WeaponType == W.RL &&
+        u.Shot.FireType == FireType.HomingProjectile && u.Shot.SpotProjectileSpeed == 100
+            ? (u.Index % 5 < 3 ? 16 : 14) : 0;
+
     int Interval(Fighter u, bool first)
     {
         u.ChargeMs = 0;
@@ -66,6 +76,7 @@ internal sealed partial class ChampionBattle
             if (timed && charge == 100 && !u.Has(F.FixStatChargeTime) && u.Shot.WeaponType is W.SR or W.RL)
             {
                 u.ChargeMs = ChargeDuration(u);
+                if (FrameCharge(u)) return AfterFrames(Frame(u.ChargeMs) + 14) - now;
                 return u.ChargeMs + u.Shot.SpotFirstDelay * 10 + 1000 / 60;
             }
             charge += Percent(charge, u.Stat(F.StatChargeTime));
@@ -76,20 +87,23 @@ internal sealed partial class ChampionBattle
         // every six frames, 1440 as every four and 4200 as every two.
         else if (u.Detailed)
             interval = ((3600 + Math.Clamp(rate, 60, 4200) - 1) / Math.Clamp(rate, 60, 4200) + 1) * 1000 / 60;
+        if (impacts && u.Shot.ChargeTime == 0)
+            return AfterFrames((3600 + Math.Clamp(rate,60,4200) - 1) / Math.Clamp(rate,60,4200) + 1) - now;
         return interval;
     }
 
     // Arena: energy is awarded on contact to the attacker. No generic 2x
     // defender credit. A counter/extra hit has its own energy award.
-    void Charge(Fighter u, int hits)
+    void Charge(Fighter u, int hits, CharacterShotRecord? fired = null)
     {
         var t = teams[u.Side];
         if (t.Step != 0 || hits <= 0) return;
-        int gain = (u.Detailed ? u.Shot : u.BaseShot).BurstEnergyPershot * hits;
+        int gain = (u.Detailed ? fired ?? u.Shot : u.BaseShot).BurstEnergyPershot * hits;
         if (t.Cycles == 0) gain += Percent(gain, u.Stat(F.FirstBurstGaugeSpeedUp));
         int before = t.Energy;
         t.Energy = Math.Clamp(t.Energy + gain,0,Gauge);
         u.Tally.Energy += t.Energy - before;
+        if (impacts && t.Energy == Gauge) TryBurst(u.Side);
     }
 
     Fighter? Target(Fighter u)
@@ -154,6 +168,7 @@ internal sealed partial class ChampionBattle
             if (u.Detailed && u.Shot.ChargeTime > 0)
             {
                 u.Next = now + Interval(u,false);
+                if (FrameCharge(u)) u.Next = AfterFrames(Frame(u.ChargeMs));
                 return;
             }
         }
@@ -201,79 +216,106 @@ internal sealed partial class ChampionBattle
         // A shot with a width strikes the neighbors too: with one on each side the energy of five client fights comes
         // out right. The doubled width of the full burst reached four targets, so two on each side are assumed there.
         else if (u.Detailed && s.FireType == FireType.InstantBox) radius = s.BoxWidth / 1000;
-        int contacts = 0;
-        List<(Fighter Unit,bool Cover)> touched = [];
-        for (int offset = -radius; offset <= radius; offset++)
+        int travel = Travel(u);
+        bool last = u.Ammo == 0;
+        int targetLife = v.Life;
+        void Fired()
         {
-            int i = v.Index + offset;
-            if (i < 0 || i >= 10 || units[i].Side != v.Side || units[i].Hp <= 0 || u.Hp == 0) continue;
-            var x = units[i];
-            contacts += pellets;
-            if (u.Detailed)
+            Trigger(u,T.OnUseAmmo,v);
+            TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
+            Trigger(u,T.OnShotRatio,v);
+        }
+        void Impact()
+        {
+            if (travel > 0 && (v.Hp == 0 || v.Life != targetLife))
             {
-                // An explosion reaches the cover and the barrier as well as the unit, standing or not.
-                bool blast = s.WeaponType == W.RL && !sticky;
-                if (blast && x.Shield > 0) contacts++;
-                if (x.Cover > 0 && (blast || deep || pierce && Hidden(x))) contacts++;
-                bool down = x.Cover > 0 && Hidden(x);
-                if (x.Cover > 0 && (blast || deep || down)) touched.Add((x,true));
-                if (blast || pierce || !down) touched.Add((x,false));
-                // Every pellet rolls its own critical hit. Critical and range bonuses add up.
-                double range = s.WeaponType == W.SG ? .3 : 0;
-                for (int p = 0; p < pellets * barrels && x.Hp > 0 && u.Hp > 0; p++)
+                u.Tally.MissedRockets++;
+                return;
+            }
+            int contacts = 0;
+            List<(Fighter Unit,bool Cover)> touched = [];
+            for (int offset = -radius; offset <= radius; offset++)
+            {
+                int i = v.Index + offset;
+                if (i < 0 || i >= 10 || units[i].Side != v.Side || units[i].Hp <= 0 || u.Hp == 0) continue;
+                var x = units[i];
+                contacts += pellets;
+                if (u.Detailed)
                 {
-                    bool critPellet = Critical();
-                    crit |= critPellet;
-                    Hit(u,x,ratio/pellets,critPellet ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),
-                        1,range+(critPellet ? critical-1 : 0),blast || pierce,blast:blast,deep:deep);
+                    // An explosion reaches the cover and the barrier as well as the unit, standing or not.
+                    bool blast = s.WeaponType == W.RL && !sticky;
+                    if (blast && x.Shield > 0) contacts++;
+                    if (impacts && blast && x.Decoy > 0) contacts++;
+                    if (x.Cover > 0 && (blast || deep || pierce && Hidden(x))) contacts++;
+                    bool down = x.Cover > 0 && Hidden(x);
+                    if (x.Cover > 0 && (blast || deep || down)) touched.Add((x,true));
+                    if (blast || pierce || !down) touched.Add((x,false));
+                    // Every pellet rolls its own critical hit. Critical and range bonuses add up.
+                    double range = s.WeaponType == W.SG ? .3 : 0;
+                    for (int p = 0; p < pellets * barrels && x.Hp > 0 && u.Hp > 0; p++)
+                    {
+                        bool critPellet = Critical();
+                        crit |= critPellet;
+                        Hit(u,x,ratio/pellets,critPellet ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),
+                            1,range+(critPellet ? critical-1 : 0),blast || pierce,blast:blast,deep:deep);
+                    }
+                    continue;
                 }
-                continue;
+                if ((radius > 0 || pierce) && x.Cover > 0)
+                {
+                    contacts++;
+                    x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Math.Max(1,Attack(u)-x.CoverDefense)*ratio,1,int.MaxValue));
+                    if (x.Cover == 0) Log(CupAction.CoverBreak,u,x);
+                    Trigger(x,T.OnCoverHurtRatio,u);
+                }
+                Hit(u,x,ratio,crit ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),pellets);
             }
-            if ((radius > 0 || pierce) && x.Cover > 0)
+            if (travel > 0) u.Tally.RocketContacts += contacts * barrels;
+            Charge(u,contacts * barrels,s);
+            if (u.Hp == 0) return;
+            if (sticky)
             {
-                contacts++;
-                x.Cover = Math.Max(0,x.Cover-(int)Math.Clamp(Math.Max(1,Attack(u)-x.CoverDefense)*ratio,1,int.MaxValue));
-                if (x.Cover == 0) Log(CupAction.CoverBreak,u,x);
-                Trigger(x,T.OnCoverHurtRatio,u);
+                u.StuckShot = s;
+                u.Stuck.Add((v,(u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d));
+                if (u.Buffs.Values.Any(b => b.Row.FunctionType == F.StickyProjectileInstantExplosion)) Explode(u,s);
             }
-            Hit(u,x,ratio,crit ? CupAction.Critical : CupAction.Hit,u.Has(F.ChangeNormalDefIgnoreDamage),pellets);
+            if (travel == 0) Fired();
+            Trigger(u,T.OnHitNum,v,count:pellets * barrels);
+            if (crit) Trigger(u,T.OnCriticalHitNum,v);
+            if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets * barrels);
+            if (charged && u.Detailed)
+            {
+                // Everything the shot touched answers on its own, covers included: two launchers dealt more than
+                // one answer per shot, or one per unit, could explain, and covers took hits of that size.
+                foreach (var (x,onCover) in touched)
+                {
+                    coverStruck = onCover ? x : null;
+                    Trigger(u,T.OnFullChargeHit,x);
+                    Trigger(u,T.OnFullChargeHitNum,x);
+                }
+                coverStruck = null;
+            }
+            else if (charged)
+            {
+                Trigger(u,T.OnFullChargeHit,v);
+                Trigger(u,T.OnFullChargeHitNum,v);
+            }
+            if (travel == 0 ? u.Ammo == 0 : last)
+            {
+                Trigger(u,T.OnLastShotHit,v);
+                if (travel == 0) Trigger(u,T.OnLastAmmoUse,v);
+            }
         }
-        Charge(u,contacts * barrels);
+        if (travel > 0)
+        {
+            // The target is locked at launch. Only a hit can charge the
+            // gauge, whereas a miss still consumes ammunition and reloads.
+            Later(AfterFrames(travel)-now,Impact);
+            Fired();
+            if (last) Trigger(u,T.OnLastAmmoUse,v);
+        }
+        else Impact();
         if (u.Hp == 0) return;
-        if (sticky)
-        {
-            u.StuckShot = s;
-            u.Stuck.Add((v,(u.ChangedDamage > 0 ? u.ChangedDamage : s.Damage)/10000d));
-            if (u.Buffs.Values.Any(b => b.Row.FunctionType == F.StickyProjectileInstantExplosion)) Explode(u,s);
-        }
-        Trigger(u,T.OnUseAmmo,v);
-        TeamTrigger(u.Side,T.OnUseTeamAmmo,v);
-        Trigger(u,T.OnShotRatio,v);
-        Trigger(u,T.OnHitNum,v,count:pellets * barrels);
-        if (crit) Trigger(u,T.OnCriticalHitNum,v);
-        if (s.WeaponType == W.SG) Trigger(u,T.OnPelletHitNum,v,count:pellets * barrels);
-        if (charged && u.Detailed)
-        {
-            // Everything the shot touched answers on its own, covers included: two launchers dealt more than
-            // one answer per shot, or one per unit, could explain, and covers took hits of that size.
-            foreach (var (x,onCover) in touched)
-            {
-                coverStruck = onCover ? x : null;
-                Trigger(u,T.OnFullChargeHit,x);
-                Trigger(u,T.OnFullChargeHitNum,x);
-            }
-            coverStruck = null;
-        }
-        else if (charged)
-        {
-            Trigger(u,T.OnFullChargeHit,v);
-            Trigger(u,T.OnFullChargeHitNum,v);
-        }
-        if (u.Ammo == 0)
-        {
-            Trigger(u,T.OnLastShotHit,v);
-            Trigger(u,T.OnLastAmmoUse,v);
-        }
         ExpireAfter(u,DurationType.Shots);
         // This shot brought another weapon up. It has shots of its own.
         if (u.Detailed && u.ChangeId != weapon && u.Swap != null) return;
@@ -292,6 +334,8 @@ internal sealed partial class ChampionBattle
                 u.HideFor = cycles == 1 ? u.HideEvery : reload;
                 u.ReloadUntil = now + cycles * u.HideEvery + u.Shot.SpotFirstDelay*10;
                 u.HiddenFrom = now + u.Shot.SpotLastDelay*10;
+                if (FrameCharge(u) && u.Row.ResourceId == 111 && reload == 670)
+                    u.ReloadUntil = AfterFrames(142); // EX-S Jackal: 446f to 648f includes 60f charge.
                 u.HiddenUntil = u.ReloadUntil;
             }
             u.Next = u.ReloadUntil + (charged && !u.Detailed ? Interval(u,false) : 0);
@@ -352,9 +396,9 @@ internal sealed partial class ChampionBattle
     // lasting: reaches the unit itself even while it is down behind its cover. blast: hits both, always.
     // deep: passes through the unit into its cover.
     // bonus: critical and range bonuses, which add to the full burst bonus instead of multiplying with it.
-    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false, bool deep = false)
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false, bool deep = false, bool areaBurst = false)
     {
-        if (u.Detailed && v.Hp > 0 && ratio > 0)
+        if (u.Detailed && v.Hp > 0 && ratio > 0 && !(impacts && kind == CupAction.Counter))
         {
             bool shot = kind is CupAction.Hit or CupAction.Critical;
             if (shot)
@@ -375,7 +419,8 @@ internal sealed partial class ChampionBattle
         bool normal = kind is CupAction.Hit or CupAction.Critical;
         int atk = Attack(u);
         // A barrier has no defense of its own and swallows the whole hit that breaks it.
-        bool barrier = u.Detailed && v.Shield > 0;
+        bool bypass = impacts && (kind == CupAction.Counter || areaBurst);
+        bool barrier = u.Detailed && v.Shield > 0 && !bypass;
         if (barrier && blast)
         {
             Hit(u,v,ratio,kind,ignore,hits,bonus,lasting:true);
@@ -395,13 +440,24 @@ internal sealed partial class ChampionBattle
         int element = u.Row.ElementId.FirstOrDefault()/100000;
         int enemy = v.Row.ElementId.FirstOrDefault()/100000;
         // Fire > Wind > Iron > Electric > Water > Fire (table ids 1,3,5,4,2).
-        if ((element,enemy) is (1,3) or (3,5) or (5,4) or (4,2) or (2,1))
+        // Neither a decoy nor a barrier inherits its owner's elemental weakness.
+        bool decoy = v.Decoy > 0 && normal && (!impacts || !barrier);
+        double neutral = damage;
+        if ((!impacts || !barrier) && (element,enemy) is (1,3) or (3,5) or (5,4) or (4,2) or (2,1))
             damage *= 1.1 + u.Stat(F.IncElementDmg)/10000d;
         int reduction = v.Stat(F.DamageReduction) + (element == 3 ? v.Stat(F.WindReduction) : 0);
         damage *= Math.Max(0, 1 + (u.Stat(F.AddDamage)-reduction) / 10000d);
+        if (impacts && decoy)
+        {
+            int loss = (int)Math.Clamp(Math.Round(neutral * Math.Max(0,1+u.Stat(F.AddDamage)/10000d),
+                MidpointRounding.AwayFromZero),0,100000000);
+            v.Decoy = Math.Max(0,v.Decoy-loss);
+            u.Tally.Dealt += loss;
+            if (!blast) return; // explosions reach both the decoy and the unit
+        }
         int amount = (int)Math.Clamp(u.Detailed ? Math.Round(damage,MidpointRounding.AwayFromZero) : damage,0,100000000);
         u.Tally.Dealt += amount;
-        if (v.Decoy > 0 && normal)
+        if (!impacts && v.Decoy > 0 && normal)
         {
             v.Decoy = Math.Max(0,v.Decoy-amount);
             return;
@@ -472,6 +528,12 @@ internal sealed partial class ChampionBattle
             // Only the own squad's losses count: revivals still came after enemies had fallen first.
             if (!u.Detailed || v.Side == 0) TeamTrigger(0,T.OnNikkeDead,v);
             if (!u.Detailed || v.Side == 1) TeamTrigger(1,T.OnNikkeDead,v);
+            // Rosanna's death passive includes opponents. Revive counters
+            // on other characters still only receive allied deaths.
+            if (impacts)
+                foreach (var ally in units)
+                    if (ally.Side != v.Side && ally.Row.ResourceId == 280)
+                        Trigger(ally,T.OnNikkeDead,v);
             TeamTrigger(u.Side,T.OnEnemyDead,v);
             Trigger(u,T.OnKillRatio,v);
             return;

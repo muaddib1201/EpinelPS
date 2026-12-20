@@ -68,6 +68,24 @@ internal static class ChampionTimingChecks
         var second = missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst && e.Amount == 2);
         Check(missingThird.Events.First(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0).Ms ==
             second.Ms + 10000, "stage II replaces the first timeout when stage III is unavailable");
+
+        // Default EX-S rocket observations, expressed on the 60f timeline.
+        var tally = new ChampionBattle.CupTally[10];
+        var latest = ChampionBattle.Run([4,2,1],1,400,stalled,idle,tally,ChampionBattle.ImpactRules);
+        int[] Impacts(int source) => latest.Events.Where(e => e.Source == source &&
+            e.Kind is CupAction.Hit or CupAction.Critical).Select(e=>e.Ms).Distinct().Take(7).ToArray();
+        Console.WriteLine($"Rocket contacts at {string.Join(',',Impacts(0))} and {string.Join(',',Impacts(4))}");
+        Check(Impacts(0).Take(3).SequenceEqual(new[]{76,150,224}.Select(ChampionBattle.FrameMs)) &&
+            Impacts(4).Take(3).SequenceEqual(new[]{74,148,222}.Select(ChampionBattle.FrameMs)), "launcher slot delay, same firing period");
+        Check(tally.Sum(t=>t.JackalProcs)>0 && tally.Sum(t=>t.RocketContacts)>0, "ten-hit passive and rocket contacts");
+        Check(latest.Pack().SequenceEqual(Fight(stalled,idle,ChampionBattle.ImpactRules).Pack()) &&
+            CupReplay.Unpack(latest.Pack()).Events.SequenceEqual(latest.Events),"v5 replay packing and determinism");
+        var chain = Fight(twoStages,idle,ChampionBattle.ImpactRules);
+        var steps = chain.Events.Where(e=>e.Kind==CupAction.Burst && e.Source<5).Take(2).ToArray();
+        Check(steps.Length==2 && Math.Abs(steps[1].Ms - steps[0].Ms - 533)<=1,
+            "stage II follows I after 32 frames");
+        Check(chain.Events.Any(e=>e.Kind==CupAction.Immune && e.Source==1 && e.Ms==steps[1].Ms+100),
+            "Noah invulnerability begins six frames after activation");
     }
 
     // Inspect the frozen game tables behind the timing fixtures, without an account or network access.
@@ -81,7 +99,7 @@ internal static class ChampionTimingChecks
                 if (db.StateEffects.TryGetValue(id, out var state))
                     foreach (var key in state.Functions.Select(x=>x.Function).Concat(state.HurtFunctionIdList).Concat(state.UseFunctionIdList).Distinct())
                         if (db.FunctionRecords.TryGetValue(key, out var f))
-                            Console.WriteLine($"PASSIVE {c.ResourceId} {key} {f.TimingTriggerType} {f.TimingTriggerValue} {f.FunctionType} {f.FunctionValue} {f.FunctionTarget}");
+                            Console.WriteLine($"TRAIT {c.ResourceId} {key} {f.TimingTriggerType} {f.TimingTriggerValue} {f.FunctionType} {f.FunctionValue} {f.FunctionTarget}");
         }
         foreach (var skill in db.CharacterSkills.Values.Where(x => x.SkillType==CharacterSkillType.InstallBarrier).DistinctBy(x=>x.Id/100))
             Console.WriteLine($"BARRIER {skill.Id} {string.Join(',',skill.SkillValueData.Take(5).Select(x=>x.SkillValue))} {skill.DurationValue}");

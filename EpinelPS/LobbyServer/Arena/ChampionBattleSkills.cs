@@ -38,6 +38,14 @@ internal sealed partial class ChampionBattle
         {
             if (team.Energy < Gauge) return;
             EnterStep(side,1);
+            if (impacts)
+            {
+                // EX-S uses 26f to initiate and 32f between casts. Keep the
+                // old client-calibrated delay for pre-existing season seeds.
+                team.NextBurst = AfterFrames(26);
+                Later(team.NextBurst-now, () => TryBurst(side));
+                return;
+            }
         }
         int step = team.Step;
         for (int i = side * 5; i < side * 5 + 5; i++)
@@ -52,15 +60,25 @@ internal sealed partial class ChampionBattle
             u.BurstCount++;
             u.Cooldown = now + Math.Max(100,skill.SkillCooltime * 10);
             // The delay is in seconds: four client fights reached the second and third stage one and two seconds later.
-            team.NextBurst = now + (u.Detailed ? u.Row.BurstApplyDelay * 1000 : Math.Max(100,u.Row.BurstApplyDelay * 10));
+            team.NextBurst = impacts ? AfterFrames(32) : now + (u.Detailed ? u.Row.BurstApplyDelay * 1000 : Math.Max(100,u.Row.BurstApplyDelay * 10));
             if (u.Detailed) Later(team.NextBurst - now,() => TryBurst(side));
             Log(CupAction.Burst,u,u,step);
             Trigger(u,T.OnUseBurstSkill);
             Trigger(u,T.OnBurstSkillUseNum);
             TeamTrigger(side,T.OnBurstSkillStep,u,step);
-            bursting = true;
-            Cast(u,skill,burst:true);
-            bursting = false;
+            void ApplyBurst(Fighter[]? locked)
+            {
+                if (u.Hp <= 0) return;
+                bursting = true;
+                Cast(u,skill,burst:true,locked:locked);
+                bursting = false;
+            }
+            if (impacts)
+            {
+                var locked = SkillTargets(u,skill,null);
+                Later(AfterFrames(6)-now, () => ApplyBurst(locked));
+            }
+            else ApplyBurst(null);
             int next = u.Has(F.ChangeChangeBurstStep) ? u.Stat(F.ChangeChangeBurstStep) : (int)u.Row.ChangeBurstStep;
             if (u.Has(F.RepeatUseBurstStep)) next = step;
             if (next is < 1 or > 4) next = step+1;
@@ -144,7 +162,27 @@ internal sealed partial class ChampionBattle
     double SkillCritical(Fighter u) => u.Detailed && Roll(10000) < u.Row.CriticalRatio + u.Stat(F.StatCritical)
         ? Math.Max(0,(u.Row.CriticalDamage + u.Stat(F.StatCriticalDamage))/10000d - 1) : 0;
 
-    void Cast(Fighter u, CharacterSkillRecord skill, Fighter? focus = null, bool burst = false)
+    Fighter[] SkillTargets(Fighter u, CharacterSkillRecord skill, Fighter? focus)
+    {
+        int V(int i) => (int)Math.Clamp(skill.SkillValueData.ElementAtOrDefault(i)?.SkillValue ?? 0,0,int.MaxValue);
+        var type = skill.SkillType;
+        int count = type switch
+        {
+            K.InstantCircle when u.Detailed => V(1),
+            K.InstantAll or K.InstantAllParts or K.InstantCircle or K.InstantCircleSeparate or K.InstantArea => 5,
+            K.SetBuff or K.InstantNumber => V(1),
+            K.InstallBarrier => V(2),
+            _ => 1
+        };
+        var targets = Select(u, skill, focus,count);
+        var main = targets.FirstOrDefault();
+        // An area skill reaches its target and the units next to it.
+        if (u.Detailed && type == K.InstantArea && main != null)
+            targets = targets.Where(x => Math.Abs(x.Index-main.Index) <= 1).ToArray();
+        return targets;
+    }
+
+    void Cast(Fighter u, CharacterSkillRecord skill, Fighter? focus = null, bool burst = false, Fighter[]? locked = null)
     {
         int V(int i) => (int)Math.Clamp(skill.SkillValueData.ElementAtOrDefault(i)?.SkillValue ?? 0,0,int.MaxValue);
         void Effects(int[] ids, Fighter? target)
@@ -159,19 +197,9 @@ internal sealed partial class ChampionBattle
             u.LockOn = skill;
             return;
         }
-        int count = type switch
-        {
-            K.InstantCircle when u.Detailed => V(1),
-            K.InstantAll or K.InstantAllParts or K.InstantCircle or K.InstantCircleSeparate or K.InstantArea => 5,
-            K.SetBuff or K.InstantNumber => V(1),
-            K.InstallBarrier => V(2),
-            _ => 1
-        };
-        var targets = Select(u, skill, focus,count);
+        var targets = locked ?? SkillTargets(u,skill,focus);
         var main = targets.FirstOrDefault();
-        // An area skill reaches its target and the units next to it.
-        if (u.Detailed && type == K.InstantArea && main != null)
-            targets = targets.Where(x => Math.Abs(x.Index-main.Index) <= 1).ToArray();
+        if (locked != null && main is { Hp: 0 } && targets.Length == 1) return;
         Effects(skill.BeforeUseFunctionIdList,main);
         // Skills that last for the battle carry no length of their own.
         int length = u.Detailed && skill.DurationType == DurationType.Battles ? Limit : Math.Clamp(skill.DurationValue * 10, 1, Limit);
@@ -179,7 +207,7 @@ internal sealed partial class ChampionBattle
             GameData.Instance.FunctionRecords.GetValueOrDefault(id)?.FunctionType == F.DamageShareInstant);
         double ratio = V(0)/10000d;
         if (u.Detailed && shared) ratio *= 1+u.Stat(F.ShareDamageIncrease)/10000d;
-        if (burst && type == K.InstantNumber && count == 1) ratio *= 1+u.Stat(F.SingleBurstDamage)/10000d;
+        if (burst && type == K.InstantNumber && V(1) == 1) ratio *= 1+u.Stat(F.SingleBurstDamage)/10000d;
         if (burst && type is K.InstantAll or K.InstantAllParts) ratio *= 1+u.Stat(F.InstantAllBurstDamage)/10000d;
         bool ignore = u.Has(F.DefIgnoreSkillDamageInstant);
         void Strike(Fighter v, double multiplier)
@@ -188,7 +216,8 @@ internal sealed partial class ChampionBattle
             Effects(skill.BeforeHurtFunctionIdList,v);
             if (v.Side != u.Side)
             {
-                Hit(u,v,multiplier,CupAction.Skill,ignore,bonus:SkillCritical(u),lasting:true);
+                Hit(u,v,multiplier,CupAction.Skill,ignore,bonus:SkillCritical(u),lasting:true,
+                    areaBurst: burst && type is K.InstantAll or K.InstantAllParts);
                 Charge(u,1);
             }
             Effects(skill.AfterHurtFunctionIdList,v);
@@ -217,7 +246,8 @@ internal sealed partial class ChampionBattle
             case K.InstallBarrier:
                 // Shared barrier rows use a single pool. Personal shields have one pool per recipient.
                 // Detailed: one target means the caster alone, as the client's barrier totals show.
-                bool partyBarrier = !u.Detailed && V(2) == 1 && V(3) == 100;
+                bool partyBarrier = V(2) == 1 && V(3) == 100 &&
+                    (!u.Detailed || impacts && u.Row.ResourceId is 80 or 270);
                 int sharedId = ++barrierId;
                 if (u.Detailed && V(2) == 1) targets = [u];
                 if (partyBarrier) targets = units.Where(x=>x.Side==u.Side && x.Hp>0).ToArray();

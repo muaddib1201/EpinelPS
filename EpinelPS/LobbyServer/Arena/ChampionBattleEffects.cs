@@ -194,6 +194,14 @@ internal sealed partial class ChampionBattle
                 // A skill that a burst skill calls up follows it, so a full burst has begun by then.
                 if (u.Detailed && bursting) Later(1, () => { if (u.Hp > 0) Cast(u, skill, v); });
                 else Cast(u, skill, v);
+                // Jackal's ten-hit debuff earns one charge on application.
+                // The two stat changes are a single trigger, not two hits.
+                if (impacts && u.Row.ResourceId == 111 && f.TimingTriggerType == T.OnHurtCount &&
+                    f.TimingTriggerValue == 10 && teams[1-u.Side].Alive > 0)
+                {
+                    u.Tally.JackalProcs++;
+                    Charge(u,1);
+                }
                 break;
             case F.RemoveFunctionGroup: Remove(v, value); break;
             case F.FunctionOverlapChange:
@@ -237,6 +245,7 @@ internal sealed partial class ChampionBattle
             case F.Resurrection:
                 if (v.Hp != 0) break;
                 v.Hp = Math.Clamp(Percent(v.MaxHp,value),1,v.MaxHp);
+                v.Life++;
                 v.ChargeMs = 0;
                 v.Next = now + 250;
                 v.Stun = 0;
@@ -262,7 +271,7 @@ internal sealed partial class ChampionBattle
                 {
                     bool counter = f.TimingTriggerType is T.OnHurtCount or T.OnHurtRatio;
                     Hit(u,v,value / 10000d * linked, counter ? CupAction.Counter : CupAction.Skill, f.FunctionType == F.DefIgnoreDamage,
-                        bonus: SkillCritical(u), lasting: f.FunctionTarget != FunctionTarget.Target || f.TimingTriggerType == T.None);
+                        bonus: SkillCritical(u), lasting: impacts && counter || f.FunctionTarget != FunctionTarget.Target || f.TimingTriggerType == T.None);
                     Charge(u,1);
                 }
                 break;
@@ -278,6 +287,7 @@ internal sealed partial class ChampionBattle
                     team.Energy = Math.Clamp(team.Energy + Percent(Gauge,value), 0, Gauge);
                     v.Tally.Energy += team.Energy - held;
                     Log(CupAction.Gauge,u,v,team.Energy / 100);
+                    if (impacts && team.Energy == Gauge) TryBurst(v.Side);
                 }
                 break;
             case F.ChangeCoolTimeAll: case F.ChangeCoolTimeUlti: case F.ChangeCoolTimeSkill1: case F.ChangeCoolTimeSkill2:
