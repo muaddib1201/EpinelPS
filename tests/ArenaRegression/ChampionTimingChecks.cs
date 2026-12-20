@@ -96,14 +96,20 @@ internal static class ChampionTimingChecks
                 .Any(g=>g.Select(e=>e.Target).Distinct().Count()==5),"Centi barrier shares the same loss across five slots");
         var rose = Line(jackal,3,3);
         rose.Slots[4] = rose.Slots[4] with { Tid=Unit(280), Training=new(0,10,10,10) };
-        var roseFight = Fight(rose,Line(Unit(222),3,3),ChampionBattle.ImpactRules);
+        // Keep the target fragile and its opponents alive until Rosanna can react.
+        var opponent = Line(Unit(101),3,3);
+        for (int i=0; i<5; i++) opponent.Slots[i] = opponent.Slots[i] with { Power = 15000 };
+        var roseFight = Fight(rose,opponent,ChampionBattle.ImpactRules);
+        Console.WriteLine("Death sequence: " + string.Join(" ",roseFight.Events
+            .Where(e=>e.Kind==CupAction.Down || e.Source==4 && e.Kind is CupAction.Gauge or CupAction.AttackUp)
+            .Take(12).Select(e=>$"{e.Ms}:{e.Kind}:{e.Target}")));
         Check(roseFight.Events.Any(e=>e.Kind==CupAction.Down && e.Target>=5 &&
             roseFight.Events.Any(x=>x.Ms==e.Ms && x.Source==4 && x.Kind==CupAction.AttackUp)),
             "Rosanna observes an opposing death");
         Check(Enumerable.Range(0,12).Any(seed =>
         {
             var report = new ChampionBattle.CupTally[10];
-            ChampionBattle.Run(BitConverter.GetBytes(seed),1,400,stalled,idle,report,ChampionBattle.ImpactRules);
+            ChampionBattle.Run(BitConverter.GetBytes(seed),1,400,stalled,opponent,report,ChampionBattle.ImpactRules);
             return report.Any(t=>t.MissedRockets>0);
         }), "a rocket in flight misses if its target falls");
     }
