@@ -24,10 +24,12 @@ internal static class ChampionTimingChecks
                 { Training = new(0,1,1,1), Build = build ?? new() }).ToList());
         CupReplay Fight(ChampionLineup red, ChampionLineup blue, int rules) =>
             ChampionBattle.Run([4,2,1],1,400,red,blue,null,rules);
-        var stalled = Line(203004,1,1);
-        var idle = Line(203004,3,3);
+        int jackal = db.CharacterTable.Values.First(x => x.IsVisible && x.ResourceId == 111 && x.UltiSkillId > 0).Id;
+        var stalled = Line(jackal,1,1);
+        var idle = Line(jackal,3,3);
         var fight = Fight(stalled,idle,ChampionBattle.TimingRules);
         var start = fight.Events.First(e => e.Source < 5 && e.Kind == CupAction.Burst);
+        Console.WriteLine($"CUP missing link fight {fight.Duration} ms, first stage at {start.Ms} ms");
         bool Reset(CupReplay r) => r.Events.Any(e => e.Source < 5 && e.Kind == CupAction.Gauge && e.Amount == 0);
         Check(fight.Events.Any(e => e.Source == start.Source && e.Kind == CupAction.Gauge &&
             e.Amount == 0 && e.Ms == start.Ms+10000), "missing stage II clears the gauge ten seconds from stage I");
