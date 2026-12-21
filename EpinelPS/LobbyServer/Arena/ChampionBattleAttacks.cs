@@ -48,15 +48,27 @@ internal sealed partial class ChampionBattle
         u.ChargeMs = duration;
     }
 
+    // The short recovery belongs to the base launcher, never to a transformed weapon.
+    static bool FastLauncher(Fighter u) => u.Swap == null && u.Row.ResourceId is 17 or 18 &&
+        u.Shot.WeaponType == W.RL && u.Shot.FireType == FireType.HomingProjectile;
+
     bool FrameCharge(Fighter u) => impacts && u.Shot.ChargeTime == 100 &&
-        u.Shot.RateOfFire == 60 && !u.Has(F.FixStatChargeTime) &&
+        (u.Shot.RateOfFire == 60 || champion && FastLauncher(u)) && !u.Has(F.FixStatChargeTime) &&
         (u.Shot.WeaponType == W.SR || u.Shot.WeaponType == W.RL && u.Shot.FireType == FireType.HomingProjectile);
 
     // Standard homing rockets have a 14-frame flight plus two frames
     // in slots 1-3. Direct, curved and sticky projectiles use other models.
-    int Travel(Fighter u) => impacts && u.Shot.WeaponType == W.RL &&
-        u.Shot.FireType == FireType.HomingProjectile && u.Shot.SpotProjectileSpeed == 100
-            ? (u.Index % 5 < 3 ? 16 : 14) : 0;
+    int Travel(Fighter u)
+    {
+        if (!impacts || u.Shot.WeaponType != W.RL || u.Shot.FireType != FireType.HomingProjectile ||
+            u.Shot.SpotProjectileSpeed != 100) return 0;
+        int slot = u.Index % 5 + 1;
+        if (!champion) return slot <= 3 ? 16 : 14;
+        // RapiLove uses 1-based formation coordinates and 60 display frames/s.
+        if (FastLauncher(u)) return slot <= 2 ? 14 : 12;
+        if (slot <= 2) return 16;
+        return u.Side == 1 && slot == 5 ? 12 : 14;
+    }
 
     int Interval(Fighter u, bool first)
     {
@@ -76,7 +88,11 @@ internal sealed partial class ChampionBattle
             if (timed && charge == 100 && !u.Has(F.FixStatChargeTime) && u.Shot.WeaponType is W.SR or W.RL)
             {
                 u.ChargeMs = ChargeDuration(u);
-                if (FrameCharge(u)) return AfterFrames(Frame(u.ChargeMs) + 14) - now;
+                if (FrameCharge(u))
+                {
+                    int recovery = !champion ? 14 : !FastLauncher(u) ? 16 : u.Row.ResourceId == 17 ? 4 : 2;
+                    return AfterFrames(Frame(u.ChargeMs) + recovery) - now;
+                }
                 return u.ChargeMs + u.Shot.SpotFirstDelay * 10 + 1000 / 60;
             }
             charge += Percent(charge, u.Stat(F.StatChargeTime));
@@ -356,7 +372,7 @@ internal sealed partial class ChampionBattle
                 u.HideFor = cycles == 1 ? u.HideEvery : reload;
                 u.ReloadUntil = now + cycles * u.HideEvery + u.Shot.SpotFirstDelay*10;
                 u.HiddenFrom = now + u.Shot.SpotLastDelay*10;
-                if (FrameCharge(u) && u.Row.ResourceId == 111 && reload == 670)
+                if (FrameCharge(u) && !champion && u.Row.ResourceId == 111 && reload == 670)
                     u.ReloadUntil = AfterFrames(142); // EX-S Jackal: 446f to 648f includes 60f charge.
                 u.HiddenUntil = u.ReloadUntil;
             }
@@ -418,12 +434,13 @@ internal sealed partial class ChampionBattle
     // lasting: reaches the unit itself even while it is down behind its cover. blast: hits both, always.
     // deep: passes through the unit into its cover.
     // bonus: critical and range bonuses, which add to the full burst bonus instead of multiplying with it.
-    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false, bool deep = false, bool areaBurst = false)
+    void Hit(Fighter u, Fighter v, double ratio, CupAction kind, bool ignore = false, int hits = 1, double bonus = 0, bool through = false, bool lasting = false, bool blast = false, bool deep = false, bool areaBurst = false, bool shieldContact = false)
     {
         if (u.Detailed && v.Hp > 0 && ratio > 0 && !(impacts && kind == CupAction.Counter))
         {
             bool shot = kind is CupAction.Hit or CupAction.Critical;
-            if (shot)
+            // The barrier pass of a blast reuses the same pellet and critical roll.
+            if (shot && !(champion && shieldContact))
             {
                 u.Tally.Hits++;
                 if (kind == CupAction.Critical) u.Tally.Crits++;
@@ -437,7 +454,7 @@ internal sealed partial class ChampionBattle
                 if (!through) return;
             }
         }
-        if (v.Hp == 0 || ratio <= 0 || v.Has(F.ImmuneDamage) || v.Has(F.ImmuneDamageMainHP)) return;
+        if (v.Hp == 0 || ratio <= 0 || v.Has(F.ImmuneDamage) || !champion && v.Has(F.ImmuneDamageMainHP)) return;
         bool normal = kind is CupAction.Hit or CupAction.Critical;
         int atk = Attack(u);
         // A barrier has no defense of its own and swallows the whole hit that breaks it.
@@ -445,7 +462,9 @@ internal sealed partial class ChampionBattle
         bool barrier = u.Detailed && v.Shield > 0 && !bypass;
         if (barrier && blast)
         {
-            Hit(u,v,ratio,kind,ignore,hits,bonus,lasting:true);
+            Hit(u,v,ratio,kind,ignore,hits,bonus,lasting:true,shieldContact:true);
+            // A break passive may change the target before the body contact.
+            if (champion && (v.Hp == 0 || v.Has(F.ImmuneDamage))) return;
             barrier = false;
         }
         bool absorbs = v.Shield > 0 && (!u.Detailed || barrier);
@@ -477,6 +496,9 @@ internal sealed partial class ChampionBattle
             u.Tally.Dealt += loss;
             if (!blast) return; // explosions reach both the decoy and the unit
         }
+        // Main-HP protection still lets covers, decoys and shields take their own
+        // contacts. Stop before damage sharing so a protected body cannot hurt allies.
+        if (champion && !barrier && v.Has(F.ImmuneDamageMainHP)) return;
         int amount = (int)Math.Clamp(u.Detailed ? Math.Round(damage,MidpointRounding.AwayFromZero) : damage,0,100000000);
         u.Tally.Dealt += amount;
         if (!impacts && v.Decoy > 0 && normal)
@@ -489,13 +511,20 @@ internal sealed partial class ChampionBattle
             int absorb = Math.Min(v.Shield, Math.Max(0,amount+Percent(amount,u.Stat(F.BarrierDamage))));
             amount -= absorb;
             var pool = v.BarrierId;
+            List<Fighter>? broken = null;
             foreach (var ally in units)
             {
                 if (ally.BarrierId != pool || ally.Shield == 0) continue;
                 ally.Shield -= absorb;
                 Log(CupAction.Absorb,u,ally,absorb);
-                if (ally.Shield == 0) Trigger(ally,T.OnBrokenBarrier,u);
+                if (ally.Shield != 0) continue;
+                if (champion) (broken ??= []).Add(ally);
+                else Trigger(ally,T.OnBrokenBarrier,u);
             }
+            // All copies of the same pool must be empty before any passive
+            // can inspect teammates or install a replacement barrier.
+            if (broken != null)
+                foreach (var ally in broken) Trigger(ally,T.OnBrokenBarrier,u);
         }
         if (amount <= 0 || barrier) return;
         if (v.Has(F.DamageShare))
@@ -515,7 +544,8 @@ internal sealed partial class ChampionBattle
 
     void Lose(Fighter u, Fighter v, int amount, CupAction kind, int hits)
     {
-        if (v.Hp == 0 || v.Has(F.ImmuneDamage)) return;
+        // Linked damage and mark detonations enter directly here.
+        if (v.Hp == 0 || v.Has(F.ImmuneDamage) || champion && v.Has(F.ImmuneDamageMainHP)) return;
         int before = HpRatio(v);
         amount = Math.Min(amount, v.Hp - (v.Has(F.Immortal) ? 1 : 0));
         // Hits on an immortal unit with nothing left to lose still count as hits.
@@ -539,6 +569,7 @@ internal sealed partial class ChampionBattle
                 // OnDead can log several buffs. Correct the original lethal hit so
                 // playback retains the same last point as the simulator.
                 events[damageEvent] = events[damageEvent] with { Amount = amount - 1 };
+                if (champion) v.Tally.BodyDamage--;
             }
         }
         if (v.Hp == 0)

@@ -197,7 +197,7 @@ internal sealed partial class ChampionBattle
         var db = GameData.Instance;
         // Never mix rule sets inside one battle.
         bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
-        sim.champion = rules >= ChampionRules;
+        sim.champion = detailed && rules >= ChampionRules;
         sim.timed = detailed && rules >= TimingRules;
         sim.impacts = detailed && rules >= ImpactRules;
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();
