@@ -73,6 +73,9 @@ public class SynchroDeviceOneClick : LobbyMessage
                 }
                 foreach (var (type, amount) in costs)
                     user.SubtractCurrency(type, amount);
+                // The client keeps the reward's final values, so report what is left after paying.
+                foreach (var currency in response.Reward?.Currency ?? [])
+                    currency.FinalValue = user.GetCurrencyVal((CurrencyType)currency.Type);
                 user.SynchroDeviceLevel = lv;
                 user.SynchroDeviceUpgraded = true;
                 user.AddTrigger(Trigger.CharacterLevelUpCount, 1);
