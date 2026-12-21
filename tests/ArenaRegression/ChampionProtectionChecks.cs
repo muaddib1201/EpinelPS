@@ -17,7 +17,7 @@ internal static class ChampionProtectionChecks
         // Isolate individual contacts before any squad passives, cooldowns or
         // attack rolls. Do not add a public single-hit entry point to the server.
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        static FieldInfo Field(object obj, string name) => obj.GetType().GetField(name, flags)!;
+        static System.Reflection.FieldInfo Field(object obj, string name) => obj.GetType().GetField(name, flags)!;
         static void Set(object obj, string name, object value) => Field(obj,name).SetValue(obj,value);
         static T Read<T>(object obj, string name) => (T)Field(obj,name).GetValue(obj)!;
         var battle = new ChampionBattle();
