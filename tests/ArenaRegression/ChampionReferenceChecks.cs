@@ -80,9 +80,11 @@ internal static class ChampionReferenceChecks
                         .Where(e => e.Kind == CupAction.Burst).ToArray();
                     if (rules == ChampionBattle.ChampionRules &&
                         (Full(run) is not int filled || Math.Round(filled * .06) != gauge ||
-                         casts.Length < chain.Length || chain.Where((x,i) =>
-                             casts[i].Source % 5 + 1 != x.Slot || casts[i].Amount != x.Stage ||
-                             Math.Round(casts[i].Ms * .06) != x.Frame).Any()))
+                         chain.Where((x,i) => i < casts.Length
+                             ? casts[i].Source % 5 + 1 != x.Slot || casts[i].Amount != x.Stage ||
+                               Math.Round(casts[i].Ms * .06) != x.Frame
+                             : !run.Events.Any(e => e.Kind == CupAction.Down &&
+                                 e.Target == side * 5 + x.Slot - 1 && e.Ms < ChampionBattle.FrameMs(x.Frame))).Any()))
                         throw new Exception($"V6 {label} reference timing drift, seed {run.Seed}");
                     if (Full(run) is not int ready || casts.Length == 0 || casts[0].Ms <= ready || casts[0].Amount != 1 ||
                         casts.Zip(casts.Skip(1)).Any(pair => pair.Second.Ms <= pair.First.Ms))

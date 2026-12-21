@@ -372,7 +372,7 @@ internal sealed partial class ChampionBattle
                 u.HideFor = cycles == 1 ? u.HideEvery : reload;
                 u.ReloadUntil = now + cycles * u.HideEvery + u.Shot.SpotFirstDelay*10;
                 u.HiddenFrom = now + u.Shot.SpotLastDelay*10;
-                if (FrameCharge(u) && !champion && u.Row.ResourceId == 111 && reload == 670)
+                if (FrameCharge(u) && u.Row.ResourceId == 111 && reload == 670)
                     u.ReloadUntil = AfterFrames(142); // EX-S Jackal: 446f to 648f includes 60f charge.
                 u.HiddenUntil = u.ReloadUntil;
             }
