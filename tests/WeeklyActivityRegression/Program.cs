@@ -310,8 +310,10 @@ await Test("a finished dispatch counts only once for duplicate IDs and request r
     await Dispatch(9330, dispatch.Id, dispatch.Id);
     string after = Inventory(Account(9330));
     await IgnoreRejected(() => Dispatch(9330, dispatch.Id));
-    Check(Count(9330, Trigger.SendDispatch) == 1 && Inventory(Account(9330)) == after && Account(9330).UserDispatchData.dispatchDatas.Count == 0,
+    Check(Count(9330, Trigger.SendDispatch) == 1 && Inventory(Account(9330)) == after,
         "a dispatch reward ID was paid or counted repeatedly");
+    // A claim refills the board, so only unstarted tasks may remain.
+    Check(Account(9330).UserDispatchData.dispatchDatas.All(r => r.IsRun == 0), "a claimed dispatch is still running");
 });
 await Test("a running dispatch cannot finish before its end time", async () =>
 {
