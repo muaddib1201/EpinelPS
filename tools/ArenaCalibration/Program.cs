@@ -27,6 +27,7 @@ using Paseto.Builder;
 //   compare <report folder>                     predicted against reported panel stats
 //   dump    <StaticData.pack> <report folder>   writes the settings behind the reported units to static.json
 //   replay  <StaticData.pack> <report folder>   simulates each reported fight many times next to the client's numbers
+//   score   <StaticData.pack> <samples.json> [rules...]  known winners and lengths against each rule set
 //   plan    <StaticData.pack> <seed>            searches second-round squads that reach full burst and cover many rules
 //   probe   <server folder> <https address>     opens the lobby and arena as the test player, plays nothing
 if (args.Length == 2 && args[0] == "compare") return Compare(args[1]);
@@ -42,6 +43,12 @@ if (args.Length == 3 && args[0] is "plan3" or "show3" or "plan4")
     return args[0] == "show3" ? ThirdRound.Show(args[2]) : ThirdRound.Plan(int.Parse(args[2]));
 }
 if (args.Length == 3 && args[0] == "replay") return await Replay(args[1], args[2]);
+if (args.Length >= 3 && args[0] == "score")
+{
+    typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, new GameData(args[1]));
+    await GameDataInitializer.InitializeGameData(new Progress<double>());
+    return ArenaScore.Run(args[2], 400, args.Length > 3 ? args[3..].Select(int.Parse).ToArray() : [ChampionBattle.SeasonRules]);
+}
 if (args.Length != 3 && !(args.Length == 4 && args[0] is "prepare3" or "verify3" or "prepare4" or "verify4") || args[0] is not ("prepare" or "verify" or "prepare2" or "verify2" or "prepare3" or "verify3" or "prepare4" or "verify4"))
 {
     Console.Error.WriteLine("usage: prepare|verify|prepare2|verify2|prepare3|verify3|prepare4|verify4 <StaticData.pack> <output folder> | dump|replay <StaticData.pack> <report folder> | plan <StaticData.pack> <seed> | compare <report folder> | probe <server folder> <https address>");
