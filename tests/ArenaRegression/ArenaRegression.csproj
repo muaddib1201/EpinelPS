@@ -7,6 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="../../EpinelPS/EpinelPS.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../../tools/ArenaCalibration/ArenaSamples.cs" Link="ArenaSamples.cs" />
+    <None Include="fixtures/arena-samples.json" Link="arena-samples.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../EpinelPS/gameconfig.json" Link="gameconfig.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../../Server and Server selector/gamecommon.json" Link="gamecommon.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

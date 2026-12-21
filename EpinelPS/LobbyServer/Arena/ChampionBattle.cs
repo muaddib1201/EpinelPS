@@ -23,8 +23,11 @@ internal sealed partial class ChampionBattle
     internal const int TimingRules = 4;
     internal const int ImpactRules = 5;
     internal const int ChampionRules = 6;
-    internal static int SeasonRules { get; set; } = ChampionRules;
+    // V6 with the launcher and sniper recovery that 49 client reports and EX-S agree on.
+    internal const int MeasuredRules = 7;
+    internal static int SeasonRules { get; set; } = MeasuredRules;
     bool champion;
+    bool measured;
     bool impacts;
 
     // EX-S expresses time in sixtieths, including at 30 FPS. Round endpoints
@@ -188,7 +191,7 @@ internal sealed partial class ChampionBattle
     public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>
         Run(id, round, level, red, blue, null, SeasonRules);
 
-    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = ChampionRules)
+    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = MeasuredRules)
     {
         uint seed = BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData([.. id, (byte)round, 1]));
         var sim = new ChampionBattle { random = seed };
@@ -198,6 +201,7 @@ internal sealed partial class ChampionBattle
         // Never mix rule sets inside one battle.
         bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
         sim.champion = detailed && rules >= ChampionRules;
+        sim.measured = detailed && rules >= MeasuredRules;
         sim.timed = detailed && rules >= TimingRules;
         sim.impacts = detailed && rules >= ImpactRules;
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();

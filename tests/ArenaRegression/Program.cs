@@ -95,6 +95,7 @@ bool restarting = args.Contains("--verify-saved");
 if (!restarting) ChampionMechanicChecks.Run(data);
 if (!restarting) ChampionTimingChecks.Run(data);
 if (!restarting) ChampionReferenceChecks.Run(data);
+if (!restarting) ArenaScore.Check(Path.Combine(AppContext.BaseDirectory, "arena-samples.json"));
 if (!restarting) ChampionProtectionChecks.Run(data);
 if (!restarting) ChampionBuildChecks.Run(data);
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo()));

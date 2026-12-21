@@ -31,7 +31,7 @@ for argument in sys.argv[2:]:
                 seen = next(c for c in sides[side] if c["slot"] == unit["slot"])
                 units.append({"tid": unit["tid"], "training": unit["training"], "build": build,
                     "attacks": number(seen, "attack", "attackCount"), "dealt": number(seen, "attack", "totalDamage"),
-                    "taken": number(seen, "hp", "totalDamageReceived"), "energy": number(seen, "burstEnergy", "burstEnergyCharged"),
+                    "taken": number(seen, "hp", "totalActualDamageReceived"), "casts": number(seen, "skill", "useCount"), "energy": number(seen, "burstEnergy", "burstEnergyCharged"),
                     "alive": number(seen, "hp", "endHp") > 0})
         assert len(units) == 10, path
         entry = {"id": f"client-{round_}-{index:02}", "source": "client", "games": 1, "wins": int(bool(report["isWin"])),

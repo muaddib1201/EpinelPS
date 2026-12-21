@@ -136,5 +136,37 @@ even.
 
 The simulation stops after 60 s. That limit was never measured, so squads that would last longer than 50 s were left out.
 
-`ChampionBattle.SeasonRules` is `BuildRules` since the fourth round passed, so new seasons use full upgrades. Set it to 0 to go back.
+`ChampionBattle.SeasonRules` became `BuildRules` when the fourth round passed, so seasons since then use full upgrades.
 Seasons already in progress keep the rules they started with.
+
+## V7: client reports come first
+
+The goal is the champion arena only: who wins, how often, and which squad beats which. Evidence ranks in this order.
+
+1. Client reports. All 49 fights of the four rounds are condensed in `tests/ArenaRegression/fixtures/arena-samples.json`.
+2. Static tables.
+3. Third-party simulators (RapiLove, EX-S, ArenaDoro). They only suggest what to look at. A rule taken from them needs support from 1 or 2.
+
+`ArenaCalibration score <StaticData.pack> <samples.json> [rules...]` rates rule sets. One winner per fight is weak evidence, so the loss adds fight length and,
+for every unit, shots, damage dealt and taken, burst energy and burst casts. The last rule set is compared with the others fight by fight.
+`collect.py <samples.json> <round>=<report folder> ...` rebuilds the library. It leaves out accounts, names and serial numbers.
+The client reports burst energy for the own side only; the zeros of the rival mean "not reported".
+
+Result on 2026-12-21, 400 simulated fights each:
+
+| Rules | Winners | Brier open / held out | Loss open / held out |
+|---|---|---|---|
+| V3 | 48 of 49 | 0.021 / 0.011 | 0.701 / 0.688 |
+| V5 | 44 of 49 | 0.054 / 0.006 | 0.654 / 0.503 |
+| V6 | 46 of 49 | 0.081 / 0.024 | 0.691 / 0.706 |
+| V7 | 46 of 49 | 0.046 / 0.004 | 0.637 / 0.448 |
+
+V6 had been fitted to the opening of a single RapiLove fight and moved away from the client. Each of its 28 mechanisms was switched off in turn. Only one
+stood out: 16 frames of recovery after a charged shot. EX-S shows a shot every 74 frames, which leaves 14, and V7 returns to that. V7 against V6 is
+-0.120 +- 0.052 over 42 pairings (27 better, 10 worse).
+
+Limits: V3 was corrected on the open fights, so its open Brier is flattered. The held-out fights have been looked at before and once during this
+search, so they are no fresh proof. On the open fights alone the change stays within noise (-0.070 +- 0.058). Everything else that was tried also stayed within noise and was left alone.
+Still wrong: 4-01 (near even), 4-11 and 4-16, all through units that die too early or too late.
+
+`ArenaScore.Check` runs in the regression: new season rules may not fit these fights worse than V6 or name fewer than 46 winners.

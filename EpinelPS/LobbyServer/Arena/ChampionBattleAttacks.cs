@@ -90,7 +90,8 @@ internal sealed partial class ChampionBattle
                 u.ChargeMs = ChargeDuration(u);
                 if (FrameCharge(u))
                 {
-                    int recovery = !champion ? 14 : !FastLauncher(u) ? 16 : u.Row.ResourceId == 17 ? 4 : 2;
+                    // One RapiLove sample suggested 16 frames. EX-S shows a shot every 74 and the client reports side with it.
+                    int recovery = champion && FastLauncher(u) ? u.Row.ResourceId == 17 ? 4 : 2 : champion && !measured ? 16 : 14;
                     return AfterFrames(Frame(u.ChargeMs) + recovery) - now;
                 }
                 return u.ChargeMs + u.Shot.SpotFirstDelay * 10 + 1000 / 60;
