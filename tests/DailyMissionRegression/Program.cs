@@ -389,6 +389,16 @@ await Run("one expansion opens one synchro slot and returns the remaining invent
             owner.Currency[CurrencyType.FreeCash] == 1500, "expansion changed unrelated items, gems or slots");
 });
 
+// The client keeps the reward's final value, so it must already exclude what the upgrade spent.
+void CheckRewardBalances(ResSynchroDeviceOneClick reply, User user)
+{
+    Check(reply.Reward.Currency.Count > 0, "opened cases were not reported");
+    foreach (var c in reply.Reward.Currency)
+        Check(c.FinalValue == user.Currency[(CurrencyType)c.Type] &&
+            c.FinalValue == reply.Currencies.Single(x => x.Type == c.Type).Value,
+            $"reward reports {c.FinalValue} of currency {c.Type}, actual balance {user.Currency[(CurrencyType)c.Type]}");
+}
+
 await Run("synchro device uses only submitted time cases and never spends on rejected upgrades", async () =>
 {
     const ulong id = 828;
@@ -428,6 +438,7 @@ await Run("synchro device uses only submitted time cases and never spends on rej
     Check(paid.SynchroLv == 256 && paid.Reward.UserItems.Single().Count == 3382 - needed &&
         user.Currency[CurrencyType.CharacterExp2] == 702 + perHour * needed - cost.CharacterExp2 &&
         user.Currency[CurrencyType.CharacterExp] == 41_380_641_324L - cost.CharacterExp, "incorrect case upgrade");
+    CheckRewardBalances(paid, user);
     await Submit(needed);
     Check(user.Items.Single(i => i.Isn == 71).Count == 3382 - needed &&
         user.Items.Single(i => i.Isn == 72).Count == 3465 && UpgradeCount(id) == 1, "retry or unrelated case spent");
@@ -460,6 +471,8 @@ await Run("boosted core cases fund exactly the previewed 255 to 271 upgrade once
     var result = await Submit(3322);
     Check(result.SynchroLv == 271 && result.Reward.UserItems.Single().Count == 60,
         $"expected 271 with 60 cases remaining, got {result.SynchroLv}");
+    CheckRewardBalances(result, user);
+    Check(result.Reward.Currency.Single().Value == 3322 * unit, "opened case amount changed");
     await Submit(3322);
     var saved = JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!.Users.Single(u => u.ID == id);
     Check(saved.SynchroDeviceLevel == 271 && saved.Items.Single().Count == 60 &&
