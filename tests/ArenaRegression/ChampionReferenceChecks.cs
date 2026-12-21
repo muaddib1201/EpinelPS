@@ -5,8 +5,8 @@ using EpinelPS.Models;
 internal static class ChampionReferenceChecks
 {
     // https://rapilove.com/simulation v2.266, one guest Rookie preset at level 400.
-    // Its CP (401543/407070), seed and mode differ. Frame deltas are observations,
-    // never expected winners or timings for the champion engine.
+    // Its CP (401543/407070), seed and mode differ. Pin the observed opening
+    // without forcing the outcome, damage or time to elimination.
     public static void Run(GameData db)
     {
         ChampionLineup Team(params int[] ids) => new(0, null, ids.Select((rid, i) =>
@@ -21,7 +21,8 @@ internal static class ChampionReferenceChecks
                 Gear = Enumerable.Range(1, 4).Select(part => new CupGear(3001001 + part * 100000 + role * 10000,
                     0, (int)row.Corporation, null)).ToList(),
                 Favorite = grade == 0 ? 0 : db.FavoriteItemTable.Values.First(f => f.NameCode == row.NameCode).Id,
-                FavoriteLevel = grade == 0 ? 0 : 3
+                // FAV 3 is grade three, stored as level 2.
+                FavoriteLevel = grade == 0 ? 0 : 2
             };
             int power = CombatBuild.Stats(row, 400, training, build).Power;
             return new ChampionSlot(1, i+1, i+1, row.Id, 0, power, (int)row.UseBurstSkill)
@@ -77,7 +78,12 @@ internal static class ChampionReferenceChecks
                 {
                     var casts = Events(run).TakeWhile(e => e.Kind != CupAction.FullBurst)
                         .Where(e => e.Kind == CupAction.Burst).ToArray();
-                    if (casts.Length == 0 && rules != ChampionBattle.ImpactRules) continue; // a wipe can prevent casting
+                    if (rules == ChampionBattle.ChampionRules &&
+                        (Full(run) is not int filled || Math.Round(filled * .06) != gauge ||
+                         casts.Length < chain.Length || chain.Where((x,i) =>
+                             casts[i].Source % 5 + 1 != x.Slot || casts[i].Amount != x.Stage ||
+                             Math.Round(casts[i].Ms * .06) != x.Frame).Any()))
+                        throw new Exception($"V6 {label} reference timing drift, seed {run.Seed}");
                     if (Full(run) is not int ready || casts.Length == 0 || casts[0].Ms <= ready || casts[0].Amount != 1 ||
                         casts.Zip(casts.Skip(1)).Any(pair => pair.Second.Ms <= pair.First.Ms))
                         throw new Exception($"CUP v{rules} {label} invalid burst order, seed {run.Seed}");
