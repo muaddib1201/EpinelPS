@@ -59,7 +59,6 @@ public class ObtainDispatchReward : LobbyMessage
         DispatchHelper.PrepareBoard(user, utc);
         response.Reward = rewardData;
         response.DispatchList.AddRange(user.UserDispatchData.dispatchDatas.Select(r => r.Clone()));
-        response.SelectableDispatchList.AddRange(DispatchRoster.Selections(user));
 
         return response;
     }

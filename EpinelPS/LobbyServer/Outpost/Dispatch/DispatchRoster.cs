@@ -108,17 +108,4 @@ internal static class DispatchRoster
         row.StartAt = now.Ticks;
         row.EndAt = now.AddMinutes(initial.TimeMin).Ticks;
     }
-
-    internal static IEnumerable<NetSelectableDispatchData> Selections(User user)
-    {
-        foreach (var row in user.UserDispatchData.dispatchDatas)
-        {
-            if (!GameData.Instance.DispatchTable.TryGetValue(row.Tid, out var task) || task.SelectType != SelectType.Select) continue;
-            var selection = user.SelectableDispatchData.FirstOrDefault(s => s.SelectTid == row.Tid);
-            if (selection == null) continue;
-            var copy = selection.Clone();
-            copy.DispatchGroupId = task.DispatchGroup;
-            yield return copy;
-        }
-    }
 }

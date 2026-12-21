@@ -159,7 +159,6 @@ public class DispatchHelper
         }
         var response = new ResResetDispatchList { DispatchResetCount = user.DispatchResetCount };
         response.DispatchList.AddRange(user.UserDispatchData.dispatchDatas.Select(r => r.Clone()));
-        response.SelectableDispatchList.AddRange(DispatchRoster.Selections(user));
         response.Currencies.AddRange(user.Currency.Select(c => new NetUserCurrencyData { Type = (int)c.Key, Value = c.Value }));
         return response;
     }

@@ -203,15 +203,18 @@ await Run("favorite item selection uses the matching character, can be cleared a
     try { await Choose(11); throw new Exception("incorrect favorite character accepted"); }
     catch (BadHttpRequestException) { }
     await Choose(12);
-    var selected = (await Get()).SelectableDispatchList.Single();
+    var started = await Get();
+    Check(started.SelectableDispatchList.Count == 0 && started.DispatchList.Single(r => r.Tid == 40005).IsRun == 1,
+        "started favorite must refresh through its task row only");
+    var selected = u.SelectableDispatchData.Single();
     Check(selected.DispatchGroupId == 71000 && selected.SelectTid == 40005 && selected.IsRun, "selection missing");
     var clear = new ReqDeleteDispatchSelection { SelectableDispatchList = {
         new ReqDeleteDispatchSelection.Types.NetDispatchSelectSlotData { DispatchGroupId = 71000, SlotId = 0 } } };
     await Send<ResDeleteDispatchSelection>("/outpost/dispatch/deleteselect", clear);
-    Check((await Get()).SelectableDispatchList.Single().IsRun, "deleted running favorite");
+    Check((await Get()).DispatchList.Single(r => r.Tid == 40005).IsRun == 1 && u.SelectableDispatchData.Single().IsRun, "deleted running favorite");
     await Send<ResCancelDispatch>("/outpost/canceldispatch", new ReqCancelDispatch { Tid = 40005 });
     await Send<ResDeleteDispatchSelection>("/outpost/dispatch/deleteselect", clear);
-    Check((await Get()).SelectableDispatchList.Count == 0 && u.ActiveDispatch(12) == 0, "selection not cleared");
+    Check((await Get()).SelectableDispatchList.Count == 0 && u.SelectableDispatchData.Count == 0 && u.ActiveDispatch(12) == 0, "selection not cleared");
     await Choose(12);
     u.UserDispatchData.dispatchDatas.Single(r => r.Tid == 40005).EndAt = DateTime.UtcNow.AddSeconds(-1).Ticks;
     var result = await Send<ResObtainDispatchReward>("/outpost/obtaindispatchreward", new ReqObtainDispatchReward { TidList = { 40005 } });
