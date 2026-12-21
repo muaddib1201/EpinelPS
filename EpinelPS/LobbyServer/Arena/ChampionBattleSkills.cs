@@ -40,9 +40,9 @@ internal sealed partial class ChampionBattle
             EnterStep(side,1);
             if (impacts)
             {
-                // EX-S uses 26f to initiate and 32f between casts. Keep the
-                // old client-calibrated delay for pre-existing season seeds.
-                team.NextBurst = AfterFrames(26);
+                // RapiLove measures 24 display frames from full gauge to I
+                // on both sides, then 32 per stage. Preserve EX-S timing for V5.
+                team.NextBurst = AfterFrames(champion ? 24 : 26);
                 Later(team.NextBurst-now, () => TryBurst(side));
                 return;
             }

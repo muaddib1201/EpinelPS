@@ -14,13 +14,17 @@ namespace EpinelPS.LobbyServer.Arena;
 // Only the two locked squads and the static tables are inputs. No viewer or live account reads.
 internal sealed partial class ChampionBattle
 {
-    const int Limit = 60_000, Gauge = 1_000_000;
+    const int Gauge = 1_000_000;
+    // ArenaFieldResourceTable, ArenaChampion (row 3). Keep old season clocks stable.
+    int Limit => champion ? CupReplay.ChampionLimitMs : 60_000;
     // Seasons from this rule set on freeze equipment, cubes, collections, bond and research with each lineup.
     internal const int BuildRules = 3;
     // Keep already seeded cups on their original timing, even for rounds yet to play.
     internal const int TimingRules = 4;
     internal const int ImpactRules = 5;
-    internal static int SeasonRules { get; set; } = ImpactRules;
+    internal const int ChampionRules = 6;
+    internal static int SeasonRules { get; set; } = ChampionRules;
+    bool champion;
     bool impacts;
 
     // EX-S expresses time in sixtieths, including at 30 FPS. Round endpoints
@@ -184,7 +188,7 @@ internal sealed partial class ChampionBattle
     public static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue) =>
         Run(id, round, level, red, blue, null, SeasonRules);
 
-    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = ImpactRules)
+    internal static CupReplay Run(byte[] id, int round, int level, ChampionLineup red, ChampionLineup blue, CupTally[]? tallies, int rules = ChampionRules)
     {
         uint seed = BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData([.. id, (byte)round, 1]));
         var sim = new ChampionBattle { random = seed };
@@ -193,6 +197,7 @@ internal sealed partial class ChampionBattle
         var db = GameData.Instance;
         // Never mix rule sets inside one battle.
         bool detailed = squads.All(t => t.All(s => s.Build != null && s.Training != null));
+        sim.champion = rules >= ChampionRules;
         sim.timed = detailed && rules >= TimingRules;
         sim.impacts = detailed && rules >= ImpactRules;
         var powers = squads.Select(t => t.Sum(s => (long)s.Power)).ToArray();
@@ -201,7 +206,8 @@ internal sealed partial class ChampionBattle
         for (int side = 0; side < 2; side++)
         {
             int diff = (int)Math.Min(0, (powers[side] - powers[1-side])*10000 / Math.Max(1,powers[1-side]));
-            var penalty = db.StageStatIncreases.Values.FirstOrDefault(s => s.GroupId == group &&
+            // Champion keeps the snapshot stats without the regular Arena CP handicap.
+            var penalty = sim.champion ? null : db.StageStatIncreases.Values.FirstOrDefault(s => s.GroupId == group &&
                 s.BattlePowerRatioMin <= diff && diff <= s.BattlePowerRatioMax);
             double correction = 1 + (penalty?.StatIncrease ?? 0) / 10000d;
             for (int j = 0; j < 5; j++)
@@ -241,7 +247,9 @@ internal sealed partial class ChampionBattle
             if (u.Detailed) u.Rpm = StartRate(u);
             u.Next = u.Detailed && u.Shot.ChargeTime == 0 ? u.Shot.SpotFirstDelay * 10 : Math.Max(150, Interval(u, true));
             // Shots run a tenth of a second ahead of cooldowns and of the reported battle time.
-            if (FrameCharge(u)) u.Next = FrameMs(Frame(u.ChargeMs));
+            if (champion && u.Detailed && u.Shot.ChargeTime == 0 && u.Shot.WeaponType is WeaponType.AR or WeaponType.SMG)
+                u.Next = 0;
+            else if (FrameCharge(u)) u.Next = FrameMs(Frame(u.ChargeMs));
             else if (u.Detailed) u.Next -= 100;
             if (u.Passives.TryGetValue(T.OnCheckTime, out var timers))
                 foreach (var effect in timers) Repeat(u, effect);

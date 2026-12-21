@@ -94,6 +94,7 @@ string save = Path.Combine(AppContext.BaseDirectory, "db.json");
 bool restarting = args.Contains("--verify-saved");
 if (!restarting) ChampionMechanicChecks.Run(data);
 if (!restarting) ChampionTimingChecks.Run(data);
+if (!restarting) ChampionReferenceChecks.Run(data);
 if (!restarting) ChampionBuildChecks.Run(data);
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo()));
 var stateProperty = typeof(User).Assembly.GetType("EpinelPS.Database.JsonDb")!.GetProperty("Instance")!;

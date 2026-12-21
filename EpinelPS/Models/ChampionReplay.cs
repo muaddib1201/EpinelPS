@@ -17,6 +17,7 @@ public readonly record struct CupEvent(int Ms, CupAction Kind, int Source, int T
 public sealed record CupReplay(int Round, int Level, uint Seed, int Duration, bool RedWon, string Reason,
     CupUnit[] Units, List<CupEvent> Events)
 {
+    public const int ChampionLimitMs = 90_000;
     public int Version { get; init; } = 2;
     // A season has up to 795 rounds. Store the actual event stream once, in the
     // same transaction as the score. Page reads never need to re-run a recorded battle.
@@ -64,7 +65,7 @@ public sealed record CupReplay(int Round, int Level, uint Seed, int Duration, bo
             units[i] = new(r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(),
                 r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32());
         int count = r.ReadInt32(), ms = 0;
-        if (count is < 1 or > 500000 || duration is < 0 or > 60000) throw new InvalidDataException();
+        if (count is < 1 or > 500000 || duration is < 0 or > ChampionLimitMs) throw new InvalidDataException();
         var events = new List<CupEvent>(count);
         for (int i = 0; i < count; i++)
         {

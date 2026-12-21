@@ -18,7 +18,7 @@ internal static class ChampionMechanicChecks
 
         int[] basic = [80,111,12,101,271];
         CupReplay Fight(int[] red, int[]? blue = null, int level = 10, int power = 50000, byte seed = 1) =>
-            ChampionBattle.Run([seed,9,4,7],1,400,Line(red,level,power),Line(blue ?? basic));
+            ChampionBattle.Run([seed,9,4,7],1,400,Line(red,level,power),Line(blue ?? basic),null,ChampionBattle.ImpactRules);
 
         int failed = 0;
         void Check(bool ok, string description)
