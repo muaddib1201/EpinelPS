@@ -367,6 +367,33 @@ await Test("overview achievements and museum profiles include current Synchro te
     Check((await MuseumTotal(self)).RankingList.Single().User.TeamCombat==236&&(await MuseumHall(self,1)).RankingList.Single().User.TeamCombat==236,"museum detail profiles lost team combat");
     Check((await Board(self,0)).RankingList.Single().User.TeamCombat==236&&(await Board(self,5)).RankingList.Single().User.TeamCombat==236,"campaign or tower detail lost team combat");
 }));
+await Test("login and team refresh deliver the profile squad behind the player's own ranking row",()=>WithCombatTables(async()=>
+{
+    for(int csn=1;csn<=5;csn++)CombatCharacter(self,csn,99000001,1);
+    CombatCharacter(self,6,99000002,2);
+    Player(self).RepresentationTeamDataNew=[6,2,3,4,999];
+    Player(self).UserTeams[2]=new(){Type=2,Teams={new NetTeamData{TeamNumber=1}}};
+    using(var db=GameContext.CreateNew())
+    {
+        var login=new EpinelPS.LobbyServer.Controllers.LobbyController(new RankingUserService(Player(self)),db).EnterLobbyServer(new ReqEnterLobbyServer()).Value!;
+        Check(login.RepresentationTeam?.TeamCombat==590&&login.RepresentationTeam.Slots.Count==5,"login omitted the representative team");
+        Squad(login.TypeTeams,6,2,3,4,0);
+    }
+    Squad((await Send<ResGetTeamData>(self,"/team/get",new ReqGetTeamData())).TypeTeams,6,2,3,4,0);
+    var request=new ReqSetProfileTeam{Team=new(){TeamNumber=1}};
+    foreach(int slot in new[]{5,4,3,2,1})request.Team.Slots.Add(new NetTeamSlot{Slot=slot,Value=slot});
+    Player(self).RepresentationTeamDataNew=[];
+    var saved=await Send<ResSetProfileTeam>(self,"/user/setprofileteam",request);
+    Check(saved.TeamCombat==590&&saved.Team?.TeamCombat==590&&saved.Team.Slots.Select(s=>s.Csn).SequenceEqual(new long[]{1,2,3,4,5}),"saving the squad did not return its combat");
+    Squad((await Send<ResGetTeamData>(self,"/team/get",new ReqGetTeamData())).TypeTeams,1,2,3,4,5);
+    Player(self).RepresentationTeamDataNew=[];Player(self).UserTeams.Clear();
+    Check((await Send<ResGetTeamData>(self,"/team/get",new ReqGetTeamData())).TypeTeams.All(t=>t.Type!=2),"an unset squad was invented");
+    void Squad(IEnumerable<NetUserTeamData> teams,params long[] expected)
+    {
+        var profile=teams.Single(t=>t.Type==2).Teams.Single();
+        Check(profile.TeamNumber==1&&profile.Slots.Select(s=>s.Slot).SequenceEqual([1,2,3,4,5])&&profile.Slots.Select(s=>s.Value).SequenceEqual(expected),"profile squad missing, duplicated or stale");
+    }
+}));
 await Test("one failed player notification does not block later players or duplicate receipts", async () =>
 {
     Targets(true);
@@ -479,3 +506,4 @@ async Task WithCombatTables(Func<Task> test)
     data.characterStatTable.Add(99000002,new(){Id=99000002,Group=99000001,Level=2,LevelHp=20000,LevelAttack=200});
     try{await test();}finally{foreach(int id in ids){data.CharacterTable.Remove(id);data.characterStatTable.Remove(id);}}
 }
+sealed class RankingUserService(User user):EpinelPS.Interfaces.IUserService{public User? GetUser()=>user;}

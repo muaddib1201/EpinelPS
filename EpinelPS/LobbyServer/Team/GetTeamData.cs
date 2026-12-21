@@ -24,6 +24,7 @@ public class GetTeamData : LobbyMessage
             }
         }
         Arena.ArenaService.IncludeChampionTeam(user, response.TypeTeams);
+        Utils.NetUtils.IncludeProfileTeam(user, response.TypeTeams);
         await WriteDataAsync(response);
     }
 }

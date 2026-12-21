@@ -1,4 +1,5 @@
 ﻿using EpinelPS.Database;
+using EpinelPS.Utils;
 
 namespace EpinelPS.LobbyServer.LobbyUser;
 
@@ -9,15 +10,19 @@ public class SetProfileTeam : LobbyMessage
     {
         ReqSetProfileTeam req = await ReadData<ReqSetProfileTeam>();
         User user = GetUser();
-        for (int i = 0; i < req.Team.Slots.Count; i++)
+        // New accounts have no squad yet, and slots carry their own position.
+        long[] squad = new long[5];
+        user.RepresentationTeamDataNew.Take(squad.Length).ToArray().CopyTo(squad, 0);
+        foreach (NetTeamSlot slot in req.Team?.Slots ?? [])
         {
-            NetTeamSlot slot = req.Team.Slots[i];
-
-            user.RepresentationTeamDataNew[i] = slot.Value;
+            if (slot.Slot is < 1 or > 5) continue;
+            squad[slot.Slot - 1] = slot.Value;
         }
+        user.RepresentationTeamDataNew = squad;
 
         JsonDb.Save();
-        ResSetProfileTeam response = new();
+        NetWholeUserTeamData team = NetUtils.GetDisplayedTeam(user);
+        ResSetProfileTeam response = new() { TeamCombat = team.TeamCombat, Team = team };
 
         await WriteDataAsync(response);
     }

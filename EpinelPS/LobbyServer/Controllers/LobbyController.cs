@@ -89,7 +89,9 @@ public class LobbyController(IUserService UserService, GameContext db) : Control
             foreach (KeyValuePair<int, NetUserTeamData> teamInfo in user.UserTeams)
                 response.TypeTeams.Add(teamInfo.Value);
             ArenaService.IncludeChampionTeam(user, response.TypeTeams);
+            NetUtils.IncludeProfileTeam(user, response.TypeTeams);
         }
+        response.RepresentationTeam = NetUtils.GetDisplayedTeam(user);
 
         if (user.OutpostBuildings != null && user.OutpostBuildings.Count > 0)
         {

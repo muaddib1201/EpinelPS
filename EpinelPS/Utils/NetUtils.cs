@@ -416,6 +416,22 @@ public class NetUtils
         return result;
     }
 
+    // Observed on 2026-12-22: the client showed 0 combat on its own ranking row although the reply
+    // carried 154498, while other rows matched. Its local profile squad (team type 2) was never sent.
+    internal static void IncludeProfileTeam(User user, Google.Protobuf.Collections.RepeatedField<NetUserTeamData> teams)
+    {
+        const int type = (int)TeamType.Profile;
+        if (user.RepresentationTeamDataNew.Length == 0) return;
+        var team = new NetTeamData { TeamNumber = 1 };
+        for (int i = 0; i < user.RepresentationTeamDataNew.Length; i++)
+        {
+            long csn = user.RepresentationTeamDataNew[i];
+            team.Slots.Add(new NetTeamSlot { Slot = i + 1, Value = user.GetCharacterBySerialNumber(csn) == null ? 0 : csn });
+        }
+        foreach (var old in teams.Where(t => t.Type == type).ToArray()) teams.Remove(old);
+        teams.Add(new NetUserTeamData { Type = type, LastContentsTeamNumber = 1, Teams = { team } });
+    }
+
     public static NetRewardData UseLootBox(User user, int boxId, int count)
     {
         ItemConsumeRecord? cItem = GameData.Instance.ConsumableItems.Where(x => x.Value.Id == boxId).FirstOrDefault().Value ?? throw new Exception("cannot find box Id " + boxId);
