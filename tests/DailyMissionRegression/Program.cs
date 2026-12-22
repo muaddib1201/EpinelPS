@@ -507,6 +507,21 @@ await Run("opening time cases directly pays the same per-case preview as amplifi
     }
 });
 
+// The client resets its case preview from the login reply; without rates every case previews as 0
+// and amplification auto-select cannot pick any until the outpost defence page is opened.
+await Run("login sends the same time case rates as the outpost defence page", async () =>
+{
+    const ulong id = 831;
+    var user = User(id);
+    user.OutpostBattleLevel.Level = 100;
+    user.OutpostBuffs.CoreDustPercentages = [1000, 1500, 2000];
+    var shown = await Send<ResShowOutpostBattleReward>(id, "/outpost/showoutpostbattlereward", new ReqShowOutpostBattleReward());
+    var login = await Send<ResGetUserData>(id, "/User/Get", new ReqGetUserData());
+    Check(shown.TimeRewardBuffs.Single(r => r.UseId == 4).ValuePerMinAfterBuff > 0, "outpost defence page has no core dust rate");
+    Check(login.TimeRewardBuffs.SequenceEqual(shown.TimeRewardBuffs),
+        $"login sent {login.TimeRewardBuffs.Count} case rates, outpost defence page {shown.TimeRewardBuffs.Count}");
+});
+
 await Run("insufficient device upgrade materials cannot award daily progress", async () =>
 {
     PrepareUpgrade(824);
