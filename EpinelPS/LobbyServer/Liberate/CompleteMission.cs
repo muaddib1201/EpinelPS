@@ -15,9 +15,6 @@ public class CompleteMission : LobbyMessage
 
         lock (user)
         {
-            LiberateMissionRecord? mission = GameData.Instance.LiberateMissionTable.Values
-                .Where(x => x.Id == req.MissionId).FirstOrDefault();
-
             if (user.LiberateDatas.TryGetValue(user.CurCharacterIdId, out var liberateData))
             {
                 NetLiberateMissionData? missionState = liberateData.MissionData.FirstOrDefault(x => x.Id == req.MissionId);
@@ -34,6 +31,8 @@ public class CompleteMission : LobbyMessage
                 }
                 else
                 {
+                    // req.MissionId is the slot; the points belong to the mission shown in it.
+                    LiberateMissionRecord mission = GameData.Instance.LiberateMissionTable[missionState.MissionTid];
                     missionState.MissionState = LiberateMissionState.Rewarded;
                     liberateData.ProgressPoint += mission.MissionPointValue;
                     liberateData.RewardedCount += 1;
