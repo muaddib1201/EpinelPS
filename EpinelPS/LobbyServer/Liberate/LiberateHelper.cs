@@ -1,10 +1,21 @@
 ﻿using EpinelPS.Data;
+using EpinelPS.LobbyServer.Guild;
 
 namespace EpinelPS.LobbyServer.Liberate;
 
 public class LiberateHelper
 {
     private const int MissionSlots = 3;
+
+    /// <summary>Missions and the daily count belong to one game day, which starts at the server reset hour.</summary>
+    public static bool IsExpired(NetLiberateData stored)
+    {
+        long today = GuildActivity.DayStart(DateTime.UtcNow).Ticks;
+        return !stored.IsCompleted && stored.MissionData.Any(m => m.Id is >= 1 and <= MissionSlots && m.CreatedAt < today);
+    }
+
+    /// <summary>The next daily reset, when today's missions end.</summary>
+    public static long NextResetTicks() => GuildActivity.DayStart(DateTime.UtcNow).AddDays(1).Ticks;
 
     /// <summary>Repairs the client slots without renewing a completed liberation or changing its rewards.</summary>
     public static NetLiberateData ReconcileMissions(NetLiberateData stored)
@@ -17,7 +28,7 @@ public class LiberateHelper
             ?? throw new InvalidDataException("Unknown liberation stage.");
 
         var visible = stored.MissionData.Where(m => m.Id is >= 1 and <= MissionSlots).ToArray();
-        var expired = !stored.IsCompleted && visible.Any(m => m.CreatedAt <= DateTime.UtcNow.AddHours(-24).Ticks);
+        var expired = IsExpired(stored);
         bool Valid(NetLiberateMissionData mission) => mission.LiberateCharacterId == stored.CharacterId &&
             data.LiberateMissionTable.TryGetValue(mission.MissionTid, out var row) &&
             (row.GroupId == group.DefaultMissionGroupId || row.GroupId == group.ResetMissionGroupId);
@@ -84,7 +95,7 @@ public class LiberateHelper
                     CreatedAt = DateTime.UtcNow.Ticks,
                     ReceivedAt = DateTime.UtcNow.Ticks,
                     TriggerStartAt = DateTime.UtcNow.Ticks,
-                    TriggerEndAt = DateTime.UtcNow.AddHours(24).Ticks,
+                    TriggerEndAt = NextResetTicks(),
                 });
                 id++;
             }

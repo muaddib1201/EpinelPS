@@ -26,10 +26,10 @@ public class CompleteMission : LobbyMessage
                     response.Data = liberateData;
                     response.Error = LiberateDataExpiredError.Expired;
                 }
-                else if (missionState.CreatedAt.IsOlderThan24Hours())
+                else if (LiberateHelper.IsExpired(liberateData))
                 {
-                    missionState.MissionState = LiberateMissionState.Closed;
-                    response.Data = liberateData;
+                    // The screen was left open past the daily reset; hand back today's missions.
+                    response.Data = user.LiberateDatas[user.CurCharacterIdId] = LiberateHelper.ReconcileMissions(liberateData);
                     response.Error = LiberateDataExpiredError.Expired;
                 }
                 else

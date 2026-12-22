@@ -14,7 +14,13 @@ public class ResetMission : LobbyMessage
 
         lock (user)
         {
-            if (user.LiberateDatas.TryGetValue(user.CurCharacterIdId, out var liberateData))
+            if (user.LiberateDatas.TryGetValue(user.CurCharacterIdId, out var liberateData) && LiberateHelper.IsExpired(liberateData))
+            {
+                // Replacing one slot must not make yesterday's missions and count look current.
+                response.Data = user.LiberateDatas[user.CurCharacterIdId] = LiberateHelper.ReconcileMissions(liberateData);
+                response.Error = LiberateDataExpiredError.Expired;
+            }
+            else if (liberateData != null)
             {
                 // 直接获取 groupId，如果为 null 则提前返回或处理
                 NetLiberateMissionData? firstMission = liberateData.MissionData.FirstOrDefault(x => x.Id == req.MissionId);
@@ -49,7 +55,7 @@ public class ResetMission : LobbyMessage
                 firstMission.CreatedAt = DateTime.UtcNow.Ticks;
                 firstMission.ReceivedAt = DateTime.UtcNow.Ticks;
                 firstMission.TriggerStartAt = DateTime.UtcNow.Ticks;
-                firstMission.TriggerEndAt = DateTime.UtcNow.AddHours(24).Ticks;
+                firstMission.TriggerEndAt = LiberateHelper.NextResetTicks();
 
                 response.Data = liberateData;
                 response.Error = LiberateDataExpiredError.Success;
