@@ -17,6 +17,8 @@ var data = new GameData(pack);
 typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, data);
 foreach (var step in await data.LoadZip<ContentsTutorialRecord>("ContentsTutorialTable.json", new Progress<double>()))
     data.TutorialTable.Add(step.Id, step);
+foreach (var level in await data.LoadZip<OutpostBattleRecord>("OutpostBattleTable.json", new Progress<double>()))
+    data.OutpostBattle.Add(level.Id, level);
 var last = data.TutorialTable[terminal];
 Check(last.GroupId == group && last.NextId == 0 && last.SaveTutorial, "expected the shipped synchro tutorial terminal");
 
