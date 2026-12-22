@@ -306,6 +306,13 @@ async Task<int> VerifyDailyRefresh()
     Check(resetPool.Length == 39, "real Quency fixture does not contain the reported 39-task reset pool");
     var failures = new List<string>();
     int passed = 0;
+    // The game day starts at the server reset hour (04:00 UTC+8), the same boundary the client counts down to.
+    DateTime DayStart()
+    {
+        int reset = ((CoreInfo)jsonDb.GetProperty("Instance")!.GetValue(null)!).ResetHourUtcTime;
+        return DateTime.UtcNow.AddHours(-reset).Date.AddHours(reset);
+    }
+    DateTime Today() => new(Math.Max(DayStart().Ticks, DateTime.UtcNow.AddHours(-1).Ticks), DateTimeKind.Utc);
 
     User Setup(bool completed, int count, DateTime created)
     {
@@ -347,6 +354,55 @@ async Task<int> VerifyDailyRefresh()
         Check(JToken.DeepEquals(expectedRead, JToken.FromObject(Current(target))), "daily refresh changed character, bond, points, stage or wallet");
     });
 
+    await Case("missions issued just before the daily reset refresh at the reset, not 24 hours later", async () =>
+    {
+        var user = Setup(false, 3, DayStart().AddSeconds(-1));
+        user.LiberateDatas[2].RewardedCount = data.LiberateCharacterTable[2].MissionMaxClearAmount;
+        var result = await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
+        Check(result.LiberateData.RewardedCount == 0 && result.LiberateData.MissionData.All(m => m.MissionState == LiberateMissionState.Running &&
+            m.CreatedAt >= DayStart().Ticks), "yesterday's missions and daily count survived the reset");
+        Check(result.LiberateData.ProgressPoint == 1430 && result.LiberateData.Step == 5, "daily reset changed points or stage");
+        Check(result.LiberateData.MissionData.All(m => m.TriggerEndAt == DayStart().AddDays(1).Ticks), "missions do not end at the next daily reset");
+        var again = await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
+        Check(again.LiberateData.Equals(result.LiberateData), "a second read on the same day rerolled the missions");
+    });
+
+    await Case("missions issued exactly at the daily reset stay for the whole day", async () =>
+    {
+        var before = JToken.FromObject(Setup(false, 3, DayStart()));
+        await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
+        Check(JToken.DeepEquals(before, JToken.FromObject(Current(target))), "today's missions were refreshed twice");
+    });
+
+    await Case("claiming yesterday's mission after the reset pays nothing and returns today's missions", async () =>
+    {
+        Setup(false, 3, DayStart().AddSeconds(-1));
+        var reply = await Send<ResCompleteLiberateMission>("/liberate/completemission", new ReqCompleteLiberateMission { MissionId = 1 });
+        Check(reply.Error == LiberateDataExpiredError.Expired && reply.Data.ProgressPoint == 1430 && reply.Data.RewardedCount == 0 &&
+            reply.Data.MissionData.Count == 3 && reply.Data.MissionData.All(m => m.MissionState == LiberateMissionState.Running && m.CreatedAt >= DayStart().Ticks),
+            "stale claim paid points or kept yesterday's missions");
+    });
+
+    await Case("swapping missions on a screen left open past the reset cannot keep yesterday's count", async () =>
+    {
+        var user = Setup(false, 3, DayStart().AddSeconds(-1));
+        user.LiberateDatas[2].RewardedCount = data.LiberateCharacterTable[2].MissionMaxClearAmount;
+        for (int slot = 1; slot <= 3; slot++)
+            await Send<ResResetLiberateMission>("/liberate/resetmission", new ReqResetLiberateMission { MissionId = slot });
+        var result = await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
+        Check(result.LiberateData.RewardedCount == 0 && result.LiberateData.MissionData.Count == 3 && result.LiberateData.ProgressPoint == 1430,
+            "swapping every slot hid the daily reset");
+    });
+
+    await Case("swapping a mission today changes only that slot and ends at the same reset", async () =>
+    {
+        var user = Setup(false, 3, Today());
+        var kept = user.LiberateDatas[2].MissionData.Skip(1).Select(m => m.Clone()).ToArray();
+        var reply = await Send<ResResetLiberateMission>("/liberate/resetmission", new ReqResetLiberateMission { MissionId = 1 });
+        Check(reply.Error == LiberateDataExpiredError.Success && reply.Data.RewardedCount == 1 && reply.Data.MissionData.Skip(1).SequenceEqual(kept) &&
+            reply.Data.MissionData[0].TriggerEndAt == DayStart().AddDays(1).Ticks, "swap changed another slot, the count or the reset time");
+    });
+
     await Case("refreshing the first slot cannot postpone the expiry of the other daily slots", async () =>
     {
         var user = Setup(false, 3, DateTime.UtcNow.AddHours(-48));
@@ -369,7 +425,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("an unfinished oversized list retains its three displayed slots and earned count", async () =>
     {
-        var user = Setup(false, 39, DateTime.UtcNow.AddHours(-1));
+        var user = Setup(false, 39, Today());
         var expectedRead = JToken.FromObject(user);
         expectedRead["LiberateDatas"]!["2"]!["MissionData"] = JToken.FromObject(user.LiberateDatas[2].MissionData.Take(3));
         await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
@@ -387,10 +443,10 @@ async Task<int> VerifyDailyRefresh()
         Check(JToken.DeepEquals(expectedRead, JToken.FromObject(Current(target))), "completed empty-list recovery changed completed progress or rewards");
     });
 
-    foreach (int hours in new[] { -1, -48 })
+    foreach (int hours in new[] { 0, -48 })
         await Case($"completed liberation trims a 39-task list while preserving claimed slots ({hours}h)", async () =>
         {
-            var user = Setup(true, 39, DateTime.UtcNow.AddHours(hours));
+            var user = Setup(true, 39, hours == 0 ? Today() : DateTime.UtcNow.AddHours(hours));
             var expectedRead = JToken.FromObject(user);
             expectedRead["LiberateDatas"]!["2"]!["MissionData"] = JToken.FromObject(user.LiberateDatas[2].MissionData.Take(3));
             var result = await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData());
@@ -403,7 +459,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("a failed legacy-list save restores the entire previous liberation state", async () =>
     {
-        var beforeRead = JToken.FromObject(Setup(true, 39, DateTime.UtcNow.AddHours(-1)));
+        var beforeRead = JToken.FromObject(Setup(true, 39, Today()));
         Directory.CreateDirectory(save + ".tmp");
         bool failed = false;
         try { await Send<ResGetLiberateData>("/liberate/get", new ReqGetLiberateData()); }
@@ -415,7 +471,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("a valid fresh mixed daily/reset list is not rerolled on read", async () =>
     {
-        var user = Setup(false, 3, DateTime.UtcNow.AddHours(-1));
+        var user = Setup(false, 3, Today());
         var daily = data.LiberateMissionTable.Values.First(m => m.GroupId == finalGroup.DefaultMissionGroupId);
         user.LiberateDatas[2].MissionData[0].MissionTid = daily.Id;
         var beforeRead = JToken.FromObject(user);
@@ -426,7 +482,7 @@ async Task<int> VerifyDailyRefresh()
     foreach (bool completed in new[] { false, true })
         await Case($"legitimate repeated task types preserve both slot records (completed={completed})", async () =>
         {
-            var user = Setup(completed, 3, DateTime.UtcNow.AddHours(-1));
+            var user = Setup(completed, 3, Today());
             user.LiberateDatas[2].MissionData[2].MissionTid = user.LiberateDatas[2].MissionData[1].MissionTid;
             user.LiberateDatas[2].MissionData[2].MissionState = LiberateMissionState.Rewarded;
             user.LiberateDatas[2].RewardedCount = 2;
@@ -437,7 +493,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("filling a missing first slot preserves a claimed later slot of the same task type", async () =>
     {
-        var user = Setup(false, 3, DateTime.UtcNow.AddHours(-1));
+        var user = Setup(false, 3, Today());
         var dailyRows = data.LiberateMissionTable.Values.Where(m => m.GroupId == finalGroup.DefaultMissionGroupId).OrderBy(m => m.Id).ToArray();
         var selected = dailyRows[0].SubGroupId;
         var removed = dailyRows.Where(m => m.SubGroupId != selected).ToArray();
@@ -459,7 +515,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("retrying a completed final reward never grants another character copy", async () =>
     {
-        var beforeClaim = JToken.FromObject(Setup(true, 3, DateTime.UtcNow.AddHours(-1)));
+        var beforeClaim = JToken.FromObject(Setup(true, 3, Today()));
         var result = await Send<ResObtainLiberateStepReward>("/liberate/obtainstepreward", new ReqObtainLiberateStepReward());
         Check(JToken.DeepEquals(beforeClaim, JToken.FromObject(Current(target))), "completed reward retry granted another copy or changed the save");
         Check(result.Reward == null || result.Reward.Character.Count == 0 && result.Reward.Item.Count == 0 && result.Reward.Currency.Count == 0,
@@ -468,7 +524,7 @@ async Task<int> VerifyDailyRefresh()
 
     await Case("a mission retry cannot modify a completed liberation's retained progress", async () =>
     {
-        var beforeClaim = JToken.FromObject(Setup(true, 3, DateTime.UtcNow.AddHours(-1)));
+        var beforeClaim = JToken.FromObject(Setup(true, 3, Today()));
         await Send<ResCompleteLiberateMission>("/liberate/completemission", new ReqCompleteLiberateMission { MissionId = 1 });
         Check(JToken.DeepEquals(beforeClaim, JToken.FromObject(Current(target))), "completed mission retry changed retained points or claim count");
     });
