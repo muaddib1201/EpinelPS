@@ -50,6 +50,9 @@ var pack = Directory.GetFiles(Path.Combine(workspace, "Server and Server selecto
 var data = new GameData(pack);
 typeof(GameData).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, data);
 foreach (var row in await data.LoadZip<EquipmentOptionRecord>("EquipmentOptionTable.json", new Progress<double>())) data.EquipmentOptionTable.Add(row.Id, row);
+foreach (var row in await data.LoadZip<ItemEquipRecord>("ItemEquipTable.json", new Progress<double>())) data.ItemEquipTable.Add(row.Id, row);
+foreach (var row in await data.LoadZip<StateEffectRecord>("StateEffectTable.json", new Progress<double>())) data.StateEffects.Add(row.Id, row);
+foreach (var row in await data.LoadZip<FunctionRecord>("FunctionTable.json", new Progress<double>())) data.FunctionRecords.Add(row.Id, row);
 foreach (var row in await data.LoadZip<LiberateCharacterRecord>("LiberateCharacterTable.json", new Progress<double>())) data.LiberateCharacterTable.Add(row.Id, row);
 foreach (var row in await data.LoadZip<LiberateMissionGroupRecord>("LiberateMissionGroupTable.json", new Progress<double>())) data.LiberateMissionGroupTable.Add(row.Id, row);
 foreach (var row in await data.LoadZip<LiberateMissionRecord>("LiberateMissionTable.json", new Progress<double>())) data.LiberateMissionTable.Add(row.Id, row);
@@ -168,10 +171,18 @@ Check(Settings().EffectChangeBands == null, "restore did not return to the stati
 Console.WriteLine("PASS: web admin equipment bands validate, persist decimals, and restore defaults");
 
 var html = await http.GetStringAsync($"/admin/Users/Modify/{target}");
-Check(html.Contains("gearEditor.title") && html.Contains("gearEditor.part.Body") && html.Contains("gearEditor.settings") &&
-    html.Contains("GearUpdates[73002].Option3") && Regex.IsMatch(html, "<option[^>]+value=\"7001204\"[^>]+selected[^>]+data-effect=\"CritDmg\""),
-    "localized gear form did not preserve selected critical damage or its editable field");
-Console.WriteLine("PASS: localized equipped armor renders the selected effect and the server settings shortcut");
+// The overload editor renders client-side, so check its page hook and the data it loads for the worn armor.
+var gearUrl = $"/admin/Users/Equipment/{target}";
+Check(html.Contains($"data-url=\"{gearUrl}\"") && Regex.IsMatch(html, "<section id=\"ol-editor\"[\\s\\S]*?href=\"/admin/Configuration\""),
+    "modify page has no overload editor or server settings shortcut for this player");
+var gearCatalog = JObject.Parse(await http.GetStringAsync(gearUrl + "?lang=zh"));
+var gearView = JObject.Parse(await http.GetStringAsync(gearUrl + "/73001"));
+var armor = gearView["slots"]!.Single(s => s.Value<int>("tid") == 3211001);
+var critDamage = gearCatalog["effects"]!.Single(e => e.Value<int>("id") == 7001204);
+Check(armor.Value<int>("slot") == 1 && armor.Value<bool>("overload") && armor["effects"]!.Values<int>().SequenceEqual([7001204, 0, 0]) &&
+    critDamage.Value<int>("group") == 100800 && gearCatalog["characters"]!.Single(c => c.Value<int>("csn") == 73001).Value<int>("count") == 1,
+    "overload editor did not return the worn armor's critical damage effect: " + armor + critDamage);
+Console.WriteLine("PASS: overload editor loads the worn armor's selected effect and links the server settings");
 var token = Regex.Match(html, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
 var path = $"/admin/Users/ResetLiberate/{target}";
 Check(token.Length > 0 && Regex.IsMatch(html, $"<form\\b[^>]*action=\"{path}\""), "modify page has no independent liberation reset button");
