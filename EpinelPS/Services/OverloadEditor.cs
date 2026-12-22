@@ -42,7 +42,7 @@ public static class OverloadEditor
 
     private static int Position(ItemEquipRecord equip) => (int)equip.ItemSubType - (int)ItemSubType.ModuleA;
 
-    private static CharacterModel Owned(User user, int csn)
+    internal static CharacterModel Owned(User user, int csn)
     {
         if (!ReferenceEquals(JsonDb.GetUser(user.ID), user))
             throw new BadHttpRequestException("账号数据已变更，请刷新。", 409);

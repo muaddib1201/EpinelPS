@@ -1,5 +1,5 @@
 @model EpinelPS.Models.Admin.ModUserModel
-<section id="ol-editor" class="card mb-4" data-url="/admin/Users/Equipment/@Model.ID">
+<section id="ol-editor" class="card mb-4" data-url="/admin/Users/Equipment/@Model.ID" data-collection-url="/admin/Users/Collection/@Model.ID">
     @Html.AntiForgeryToken()
     <div class="card-header ol-line">
         <h2 class="h5 mb-0"><i class="fas fa-tools me-2"></i>角色装备 · OVERLOAD</h2>
@@ -56,6 +56,17 @@
                     </div>
                 </div>
             </section>
+            <section aria-labelledby="ol-collection-title" class="ol-next">
+                <div class="ol-line mb-3">
+                    <h4 class="h5 mb-0" id="ol-collection-title">SR 收藏品</h4>
+                    <span class="small" role="status" id="ol-collection-status"></span>
+                </div>
+                <div class="ol-pair" id="ol-collection"></div>
+                <div class="ol-line mt-3">
+                    <span class="small" id="ol-collection-hint"></span>
+                    <button type="button" class="btn btn-primary" id="ol-collection-max" disabled>SR 收藏品一键满级</button>
+                </div>
+            </section>
             <p class="small mb-0 mt-3">保存后重新登录游戏，用该角色完成一次战役、射击场或个人突袭，再点「重新载入」。战力取自该场战斗，固定等级模式可能与大厅不同。</p>
         </div>
     </div>
@@ -65,6 +76,8 @@
     #ol-editor #ol-search,#ol-editor #ol-roster { flex:1 1 15rem; min-width:0 }
     #ol-editor { container-type:inline-size }
     #ol-editor .ol-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem }
+    #ol-editor .ol-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem }
+    #ol-editor #ol-collection-hint { flex:1 1 20rem }
     #ol-editor [hidden] { display:none!important }
     #ol-editor .ol-next { margin-top:1.35rem; padding:1.1rem; border:1px solid #38ac9188; background:#25ac880a; border-radius:.8rem }
     #ol-editor .ol-tabs, #ol-editor .ol-targets { display:flex; gap:.4rem; flex-wrap:wrap }
@@ -82,7 +95,7 @@
     @@container (max-width: 85rem) { #ol-editor #ol-parts { grid-template-columns:repeat(2,minmax(0,1fr)) } }
     @@container (max-width: 61rem) { #ol-editor .ol-grid { grid-template-columns:repeat(2,minmax(0,1fr)) } }
     @@container (max-width: 45rem) { #ol-editor #ol-parts { grid-template-columns:1fr } }
-    @@container (max-width: 32rem) { #ol-editor .ol-grid { grid-template-columns:1fr } #ol-editor .ol-next { padding:.75rem } }
+    @@container (max-width: 32rem) { #ol-editor .ol-grid, #ol-editor .ol-pair { grid-template-columns:1fr } #ol-editor .ol-next { padding:.75rem } }
     @@container (max-width: 26rem) { #ol-editor .ol-piece .ol-row { grid-template-columns:1fr } }
     #ol-editor #ol-refresh, #ol-editor #ol-shuffle { color:inherit; border:1px solid #8294a588 }
     #ol-editor .ol-piece { padding:1rem; border:1px solid #8193a566; border-radius:.75rem; min-width:0 }
@@ -101,7 +114,7 @@
     const names = ['头部', '躯干', '手臂', '腿部'];
     const roles = { Attacker:'火力型', Defender:'防御型', Supporter:'辅助型' };
     const picker = get('roster'), search = get('search'), content = get('content');
-    let roster = [], groups = new Map(), effects = new Map(), current, controls = [], ticket = 0, saving = false;
+    let roster = [], groups = new Map(), effects = new Map(), current, collection, controls = [], ticket = 0, saving = false;
     function message(text, error = false) {
         get('status').textContent = text;
         get('status').classList.toggle('text-danger', error);
@@ -117,8 +130,8 @@
         el.setAttribute('aria-label',label);
         return el;
     }
-    async function request(path, body) {
-        const result = await fetch(root.dataset.url + path, {
+    async function request(path, body, base = root.dataset.url) {
+        const result = await fetch(base + path, {
             method:body ? 'POST' : 'GET', cache:'no-store',
             headers:body ? {'Content-Type':'application/json', RequestVerificationToken:root.querySelector('input[name="__RequestVerificationToken"]').value} : {},
             body:body ? JSON.stringify(body) : undefined
@@ -138,13 +151,65 @@
     async function load() {
         const mine = ++ticket;
         current = null;
+        collection = null;
         content.hidden = true;
         if (!picker.value) return message('没有找到符合条件的角色。');
         message('正在读取装备…');
         try {
             const view = await request('/' + picker.value);
-            if (ticket === mine) render(view);
+            if (ticket !== mine) return;
+            render(view);
+            loadCollection(mine);
         } catch (error) { if (ticket === mine) message(error.message,true); }
+    }
+    function collectionMessage(text, error = false) {
+        get('collection-status').textContent = text;
+        get('collection-status').classList.toggle('text-danger', error);
+    }
+    function collectionPath(csn) {
+        return '/' + csn + '?lang=' + encodeURIComponent(window.i18n?.currentLang || 'zh');
+    }
+    async function loadCollection(mine) {
+        get('collection').replaceChildren();
+        get('collection-hint').textContent = '';
+        collectionMessage('正在读取收藏品…');
+        summary();
+        try {
+            const view = await request(collectionPath(current.csn), null, root.dataset.collectionUrl);
+            if (ticket !== mine) return;
+            showCollection(view);
+            collectionMessage('');
+        } catch (error) { if (ticket === mine) collectionMessage(error.message,true); }
+    }
+    function collectionCard(title, item) {
+        const box = node('div','ol-data'), line = node('div','ol-line');
+        line.append(node('strong','',title),node('span','',item ? item.rarity + ' Lv.' + item.level + '/' + item.maxLevel : '未装备'));
+        box.append(line,node('small','',item ? item.name : '没有装备收藏品'));
+        if (!item) box.classList.add('ol-empty');
+        else box.title = '收藏品 ID ' + item.tid;
+        return box;
+    }
+    function showCollection(view) {
+        collection = view;
+        const cards = [collectionCard('当前',view.worn)];
+        if (view.target && !view.done) cards.push(collectionCard('满级后',view.target));
+        get('collection').replaceChildren(...cards);
+        const plan = { worn:'直接升满当前收藏品。', bag:'使用背包中同款 SR 收藏品并升满。', new:'背包没有同款 SR，将新增一件并升满。' };
+        get('collection-hint').textContent = view.blocked || (view.done ? '' : plan[view.source] + '不消耗材料。' +
+            (view.worn && view.source !== 'worn' ? '原收藏品退回背包，等级保留。' : ''));
+        summary();
+    }
+    async function maximizeCollection() {
+        if (saving || !current || !collection) return;
+        saving = true;
+        summary();
+        collectionMessage('正在保存…');
+        try {
+            showCollection(await request(collectionPath(current.csn),{revision:collection.revision},root.dataset.collectionUrl));
+            get('combat').textContent = '战力待同步';
+            collectionMessage('已装备满级 SR 收藏品。请重新登录游戏以同步。');
+        } catch (error) { collectionMessage(error.message,true); }
+        finally { saving = false; summary(); }
     }
     function card(slot, preview) {
         const box = node('div','ol-data'), line = node('div','ol-line');
@@ -275,6 +340,8 @@
         get('shuffle').disabled = get('wiki').disabled || !plan.slots.some(s => movable(s).length > 1);
         get('equip').textContent = matches ? '当前装备已符合推荐' : '按推荐一键配齐满级 OL';
         get('summary').textContent = selected.length ? '已选 ' + selected.length + ' 件 · 修改后自动勾选' : '勾选部位可单独换装';
+        get('collection-max').disabled = saving || !collection || !!collection.blocked || collection.done;
+        get('collection-max').textContent = collection?.done ? '当前 SR 收藏品已满级' : 'SR 收藏品一键满级';
         for (const el of [picker,search]) el.disabled = saving || selected.length > 0;
         get('refresh').disabled = saving;
         get('refresh').textContent = selected.length ? '撤销并重新载入' : '重新载入';
@@ -318,6 +385,7 @@
     get('edit').onclick = () => mode(false);
     get('save').onclick = () => save(false);
     get('equip').onclick = () => save(true);
+    get('collection-max').onclick = maximizeCollection;
     get('refresh').onclick = load;
     picker.onchange = load;
     search.oninput = filter;
