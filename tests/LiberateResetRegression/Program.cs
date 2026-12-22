@@ -394,6 +394,26 @@ async Task<int> VerifyDailyRefresh()
             "swapping every slot hid the daily reset");
     });
 
+    await Case("each mission pays its own points whichever slot it is in", async () =>
+    {
+        var user = Setup(false, 3, Today());
+        user.LiberateDatas[2].RewardedCount = 0;
+        var worth = new[] { 30, 30, 10 };
+        for (int i = 0; i < 3; i++)
+        {
+            user.LiberateDatas[2].MissionData[i].MissionTid = resetPool.First(m => m.MissionPointValue == worth[i]).Id;
+            user.LiberateDatas[2].MissionData[i].MissionState = LiberateMissionState.Running;
+        }
+        int points = 1430;
+        for (int slot = 1; slot <= 3; slot++)
+        {
+            var reply = await Send<ResCompleteLiberateMission>("/liberate/completemission", new ReqCompleteLiberateMission { MissionId = slot });
+            points += worth[slot - 1];
+            Check(reply.Data.ProgressPoint == points && reply.Data.RewardedCount == slot,
+                $"slot {slot} paid {reply.Data.ProgressPoint - points + worth[slot - 1]} points for a {worth[slot - 1]} point mission");
+        }
+    });
+
     await Case("swapping a mission today changes only that slot and ends at the same reset", async () =>
     {
         var user = Setup(false, 3, Today());
