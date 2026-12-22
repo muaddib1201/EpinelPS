@@ -24,6 +24,8 @@ public class GetUser : LobbyMessage
         response.ResetHour = JsonDb.Instance.ResetHourUtcTime;
         response.OutpostBattleTime = new NetOutpostBattleTime() { MaxBattleTime = 864000000000, MaxOverBattleTime = 12096000000000, BattleTime = battleTimeMs };
         response.OutpostBattleLevel = user.OutpostBattleLevel;
+        // The client values time cases from these rates; without them every case previews as 0 after login.
+        response.TimeRewardBuffs.AddRange(NetUtils.GetOutpostTimeReward(user));
         response.IsSimple = req.IsSimple;
 
         foreach (KeyValuePair<CurrencyType, long> item in user.Currency)
