@@ -11,6 +11,10 @@ public class NetUtils
 {
     public const string InvalidSessionErrorType = "urn:shiftup:nikke:client-alert";
     public const string AnticheatError = "urn:shiftup:nikke:kicked-session";
+    // The client keeps the expiry from the password login and never renews it on auto login. Once it passes, the game stops
+    // with "Login failed, please login from launcher again." until the password is entered in the launcher again.
+    public static readonly TimeSpan LoginLifetime = TimeSpan.FromDays(365);
+
     public static (SdkUser?, AccessToken?) GetUser(string tokToCheck, HttpContext context)
     {
         if (string.IsNullOrEmpty(tokToCheck))
@@ -32,7 +36,7 @@ public class NetUtils
             return (db.SdkUsers.Find(id), new()
             {
                 Token = tokToCheck,
-                ExpirationTime = new DateTimeOffset(DateTime.Now.AddDays(2)).ToUnixTimeSeconds() //new DateTimeOffset(((System.Text.Json.JsonElement)encryptionToken.Paseto.Payload["exp"]).GetDateTime()).ToUnixTimeSeconds()
+                ExpirationTime = DateTimeOffset.UtcNow.Add(LoginLifetime).ToUnixTimeSeconds() //new DateTimeOffset(((System.Text.Json.JsonElement)encryptionToken.Paseto.Payload["exp"]).GetDateTime()).ToUnixTimeSeconds()
             });
         }
 

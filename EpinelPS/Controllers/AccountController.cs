@@ -98,7 +98,7 @@ public class AccountController(GameContext DbContext) : ControllerBase
         //.Expiration(DateTime.UtcNow.AddDays(2))
         .Encode(),
             UserID = id,
-            ExpirationTime = DateTime.UtcNow.AddDays(2).Ticks
+            ExpirationTime = DateTime.UtcNow.Add(NetUtils.LoginLifetime).Ticks
         };
     }
 }
