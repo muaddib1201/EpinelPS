@@ -253,6 +253,7 @@ else
         id => Post<ResGetSpecialArenaEnemyList>(id, "arena/special/getenemylist", new ReqGetSpecialArenaEnemyList()),
         clock.Now.UtcDateTime, save);
     await SpecialMatchmakingChecks.Run(Test, Send, clock.Now.UtcDateTime, save);
+    await SpecialRewardWindowChecks.Run(Test, Send, clock, save);
     await Test("both arenas expose NPC opponents, valid teams, rankings and profiles", async () =>
     {
         var normal = await Post<ResGetArenaEnemyList>(7001, "arena/getenemylist", new ReqGetArenaEnemyList());
