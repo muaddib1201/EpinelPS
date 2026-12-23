@@ -90,11 +90,19 @@ internal sealed partial class ArenaService
             mail.Items.Add(new NetMailRewardItem { RewardType = (int)item.RewardType, RewardId = item.RewardId, RewardValue = item.RewardValue, ExpiredAt = at.AddDays(90).Ticks });
         target.MailDatas.Add(msn, mail);
     }
+    // The reward window lists this many claims. One more is stored, so the oldest listed claim can still be compared with the one before it.
+    private const int ListedClaims = 50;
+    private NetSpecialArenaRewardHistoryLog[] Claims() => [.. Own.RewardHistory.Select(NetSpecialArenaRewardHistoryLog.Parser.ParseFrom)];
+    // Points count toward the season as they accrue, and a stored claim holds the season total at that moment.
+    private static long PointsSince(NetSpecialArenaRewardHistoryLog? claim, long total, DateTime at) =>
+        claim != null && claim.Point <= total && SeasonAt(claim.AccumulateEndAt.ToDateTime()) == SeasonAt(at) ? total - claim.Point : total;
     internal ResShowSpecialArenaReward ShowReward()
     {
         Require(true);
         long amount = ClaimableChips(Own.ChipScaled);
-        return new() { Reward = new NetRewardData { Currency = { new NetCurrencyData { Type = 5000, Value = amount } } }, History = RewardHistory(0).History };
+        long points = PointsSince(Claims().FirstOrDefault(), Points(user), now);
+        return new() { Reward = new NetRewardData { Currency = { new NetCurrencyData { Type = 5000, Value = amount } },
+            Point = { new NetPointData { Tid = (int)PointType.ArenaSpecialPoint, Value = points } } }, History = RewardHistory(0).History };
     }
     internal ResObtainSpecialArenaReward ObtainReward(ReqObtainSpecialArenaReward req)
     {
@@ -107,7 +115,7 @@ internal sealed partial class ArenaService
         if (amount > 0)
         {
             Own.RewardHistory = [new NetSpecialArenaRewardHistoryLog { Seq = ++Own.RewardSequence, Tier = Tier(user, true), SpecialArenaTicket = amount, Point = Points(user),
-                AccumulateStartAt = Timestamp.FromDateTime(now.AddTicks(-Own.BoxTicks)), AccumulateEndAt = Timestamp.FromDateTime(now) }.ToByteArray(), .. Own.RewardHistory.Take(49)];
+                AccumulateStartAt = Timestamp.FromDateTime(now.AddTicks(-Own.BoxTicks)), AccumulateEndAt = Timestamp.FromDateTime(now) }.ToByteArray(), .. Own.RewardHistory.Take(ListedClaims)];
             Own.ChipScaled -= amount * 10000m;
             Own.BoxTicks = 0;
         }
@@ -116,8 +124,13 @@ internal sealed partial class ArenaService
     internal ResGetSpecialArenaRewardHistory RewardHistory(long lastSeq)
     {
         Require(true);
-        return new() { History = new NetSpecialArenaRewardHistory { TotalLogCount = Own.RewardHistory.Count,
-            Logs = { Own.RewardHistory.Select(NetSpecialArenaRewardHistoryLog.Parser.ParseFrom).Where(r => lastSeq <= 0 || r.Seq < lastSeq) } } };
+        var claims = Claims();
+        // Newest first, so every claim is reduced while the older one still holds its season total.
+        for (int i = 0; i < claims.Length; i++)
+            claims[i].Point = PointsSince(claims.ElementAtOrDefault(i + 1), claims[i].Point, claims[i].AccumulateEndAt.ToDateTime());
+        var listed = claims.Take(ListedClaims).ToArray();
+        return new() { History = new NetSpecialArenaRewardHistory { TotalLogCount = listed.Length,
+            Logs = { listed.Where(r => lastSeq <= 0 || r.Seq < lastSeq) } } };
     }
     internal ResGetSpecialArenaPointRankList PointRank()
     {
