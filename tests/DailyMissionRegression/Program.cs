@@ -69,7 +69,7 @@ bool restarting = args.Contains("--verify-saved");
 if (!restarting) File.WriteAllText(save, JsonConvert.SerializeObject(new CoreInfo
 {
     DbVersion = 5, BondRewardLevelsMigrated = true,
-    Users = Enumerable.Range(810, 22).Select(i => new User
+    Users = Enumerable.Range(810, 26).Select(i => new User
     {
         ID = (ulong)i, LastReset = DateTime.UtcNow, LastWeeklyReset = DateTime.UtcNow, InfraCoreLvl = 17
     }).ToList()
@@ -326,7 +326,7 @@ await Run("a device one-click upgrade from 237 to 247 reaches the daily mission 
     long started = DateTime.UtcNow.Ticks;
     var upgraded = await UpgradeDevice(822, 247);
     Check(upgraded.SynchroLv == 247 && User(822).SynchroDeviceLevel == 247, "the device did not upgrade");
-    var costs = data.GetCharacterLevelUpData().Values.Where(r => r.Level > 237 && r.Level <= 247).ToArray();
+    var costs = data.GetCharacterLevelUpData().Values.Where(r => r.Level >= 237 && r.Level < 247).ToArray();
     Check(User(822).Currency[CurrencyType.Gold] == before[CurrencyType.Gold] - costs.Sum(r => (long)r.Gold) &&
         User(822).Currency[CurrencyType.CharacterExp] == before[CurrencyType.CharacterExp] - costs.Sum(r => (long)r.CharacterExp) &&
         User(822).Currency[CurrencyType.CharacterExp2] == before[CurrencyType.CharacterExp2] - costs.Sum(r => (long)r.CharacterExp2),
@@ -412,7 +412,7 @@ await Run("synchro device uses only submitted time cases and never spends on rej
     user.Items.Add(new DbItemData { Isn = 72, ItemType = 9110001, Count = 3465 });
     var info = await Send<ResGetOutpostData>(id, "/outpost/getoutpostdata", new ReqGetOutpostData());
     long perHour = info.TimeRewardBuffs.Single(x => x.UseId == 4).ValuePerMinAfterBuff * 60 / 10000;
-    var cost = data.GetCharacterLevelUpData()[256];
+    var cost = data.GetCharacterLevelUpData()[255];
     Check(perHour > 0 && perHour == EpinelPS.Utils.NetUtils.GetOutpostRewardAmount(user, CurrencyType.CharacterExp2, 60, false),
         "client preview and time case payout differ");
     int needed = (int)Math.Ceiling((cost.CharacterExp2 - 702) / (double)perHour);
@@ -460,7 +460,7 @@ await Run("boosted core cases fund exactly the previewed 255 to 271 upgrade once
     var rate = info.TimeRewardBuffs.Single(x => x.UseId == 4);
     long unit = rate.ValuePerMinAfterBuff * 60 / 10000;
     var levels = data.GetCharacterLevelUpData();
-    var costs = Enumerable.Range(256, 16).Select(l => levels[l]).ToArray();
+    var costs = Enumerable.Range(255, 16).Select(l => levels[l]).ToArray();
     Check(unit == 47 && costs.Sum(c => c.CharacterExp2) == 160000, "unexpected level or time reward table");
     Task<ResSynchroDeviceOneClick> Submit(int count) =>
         Send<ResSynchroDeviceOneClick>(id, "/character/synchrodevice/deviceoneclick",
@@ -480,6 +480,73 @@ await Run("boosted core cases fund exactly the previewed 255 to 271 upgrade once
         saved.Currency[CurrencyType.Gold] == 810_000_000 - costs.Sum(c => (long)c.Gold) &&
         saved.Currency[CurrencyType.CharacterExp] == 41_000_000_000 - costs.Sum(c => (long)c.CharacterExp) &&
         UpgradeCount(id) == 1, "saved balances or retry changed the upgrade");
+});
+
+await Run("273 to 459 uses the previewed six case stacks and costs only once across price tiers", async () =>
+{
+    const ulong id = 832;
+    PrepareUpgrade(id);
+    var user = User(id);
+    user.OutpostBattleLevel.Level = 101;
+    user.OutpostBuffs.CreditPercentages = [1000, 1000, 1000, 1000, 1000, 1000];
+    user.OutpostBuffs.CoreDustPercentages = [1000, 1500, 2000];
+    user.SynchroDeviceLevel = 273;
+    user.Currency[CurrencyType.Gold] = 756_400_000;
+    user.Currency[CurrencyType.CharacterExp] = 41_000_000_000;
+    user.Currency[CurrencyType.CharacterExp2] = 3600;
+    var request = new ReqSynchroDeviceOneClick { SynchroLv = 459 };
+    foreach (var (tid, count, spare) in new[] {
+        (9110001, 3478, 0), (9110002, 29, 0), (9110004, 5, 11),
+        (9140001, 2, 0), (9140002, 16, 0), (9140005, 3572, 100) })
+    {
+        user.Items.Add(new DbItemData { Isn = tid, ItemType = tid, Count = count + spare });
+        request.Items.Add(new NetSynchroItem { Isn = tid, Count = count });
+    }
+    Task<ResSynchroDeviceOneClick> Submit() =>
+        Send<ResSynchroDeviceOneClick>(id, "/character/synchrodevice/deviceoneclick", request);
+    var paid = await Submit();
+    Check(paid.SynchroLv == 459 && paid.Reward.UserItems.Count == 6, "previewed upgrade did not apply");
+    CheckRewardBalances(paid, user);
+    await Submit();
+    var saved = JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!.Users.Single(u => u.ID == id);
+    Check(saved.SynchroDeviceLevel == 459 && UpgradeCount(id) == 1 && saved.Items.Count == 2 &&
+        saved.Items.Single(i => i.ItemType == 9110004).Count == 11 &&
+        saved.Items.Single(i => i.ItemType == 9140005).Count == 100, "incorrect case consumption or duplicate upgrade");
+    // Independent preview totals for rows 273 through 458, including 64-bit battle data.
+    Check(saved.Currency[CurrencyType.Gold] == 756_400_000 + 117_149_760 - 873_523_278 &&
+        saved.Currency[CurrencyType.CharacterExp] == 41_000_000_000 - 10_086_085_358 &&
+        saved.Currency[CurrencyType.CharacterExp2] == 3600 + 2_030_494 - 2_034_000, "incorrect multi-tier costs");
+});
+
+await Run("both amplification paths use the 350 price to reach 351", async () =>
+{
+    foreach (ulong id in new ulong[] { 833, 834 })
+    {
+        PrepareUpgrade(id);
+        var user = User(id);
+        user.SynchroDeviceLevel = 350;
+        user.Currency[CurrencyType.Gold] = 3_809_800;
+        user.Currency[CurrencyType.CharacterExp] = 50_478_800;
+        user.Currency[CurrencyType.CharacterExp2] = 10_000;
+        int result = id == 833 ? (await UpgradeDevice(id, 351)).SynchroLv :
+            (await Send<ResSynchroLevelUp>(id, "/character/synchrodevice/levelup", new ReqSynchroLevelUp())).SynchroLv;
+        Check(result == 351 && user.SynchroDeviceLevel == 351 && UpgradeCount(id) == 1 &&
+            user.GetCurrencyVal(CurrencyType.Gold) == 0 && user.GetCurrencyVal(CurrencyType.CharacterExp) == 0 &&
+            user.GetCurrencyVal(CurrencyType.CharacterExp2) == 0, "wrong price at the tier boundary");
+    }
+});
+
+await Run("the last price row cannot buy a level beyond the table", async () =>
+{
+    const ulong id = 835;
+    PrepareUpgrade(id);
+    var user = User(id);
+    int last = data.GetCharacterLevelUpData().Keys.Max();
+    user.SynchroDeviceLevel = last - 1;
+    var before = JsonConvert.SerializeObject(user.Currency);
+    Check((await UpgradeDevice(id, last + 1)).SynchroLv == last - 1 && UpgradeCount(id) == 0 &&
+        JsonConvert.SerializeObject(user.Currency) == before, "unsupported level spent a partial upgrade");
+    Check((await UpgradeDevice(id, last)).SynchroLv == last, "last supported level rejected");
 });
 
 await Run("opening time cases directly pays the same per-case preview as amplification", async () =>

@@ -6,22 +6,25 @@ namespace EpinelPS.LobbyServer.Character;
 [GameRequest("/character/SynchroDevice/LevelUp")]
 public class SynchroLevelUp : LobbyMessage
 {
+    // Amplification charges the level being left. The next row must still exist
+    // so that the last table entry cannot be used to buy an unsupported level.
+    internal static CharacterLevelRecord? GetStepCost(int currentLevel)
+    {
+        var levels = GameData.Instance.GetCharacterLevelUpData();
+        return levels.ContainsKey(currentLevel + 1) ? levels.GetValueOrDefault(currentLevel) : null;
+    }
+
     protected override async Task HandleAsync()
     {
         ReqSynchroLevelUp req = await ReadData<ReqSynchroLevelUp>();
         User user = GetUser();
 
         ResSynchroLevelUp response = new();
-        Dictionary<int, CharacterLevelRecord> data = GameData.Instance.GetCharacterLevelUpData();
-
-
-        int requiredCredit = 0;
-        int requiredBattleData = 0;
-        int requiredCoreDust = 0;
-        if (!data.TryGetValue(user.SynchroDeviceLevel + 1, out var levelUpData)) return;
-        requiredCredit += levelUpData.Gold;
-        requiredBattleData += levelUpData.CharacterExp;
-        requiredCoreDust += levelUpData.CharacterExp2;
+        var levelUpData = GetStepCost(user.SynchroDeviceLevel);
+        if (levelUpData == null) return;
+        int requiredCredit = levelUpData.Gold;
+        int requiredBattleData = levelUpData.CharacterExp;
+        int requiredCoreDust = levelUpData.CharacterExp2;
 
         if (user.CanSubtractCurrency(CurrencyType.Gold, requiredCredit) &&
             user.CanSubtractCurrency(CurrencyType.CharacterExp, requiredBattleData) &&

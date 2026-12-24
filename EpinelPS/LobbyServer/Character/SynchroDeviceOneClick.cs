@@ -23,8 +23,6 @@ public class SynchroDeviceOneClick : LobbyMessage
 
         if (targetLv > user.SynchroDeviceLevel)
         {
-            var levelData = GameData.Instance.GetCharacterLevelUpData();
-
             var costs = new Dictionary<CurrencyType, long>
             {
                 [CurrencyType.Gold] = 0, [CurrencyType.CharacterExp] = 0, [CurrencyType.CharacterExp2] = 0
@@ -32,7 +30,8 @@ public class SynchroDeviceOneClick : LobbyMessage
             int lv;
             for (lv = user.SynchroDeviceLevel; lv < targetLv; lv++)
             {
-                if (!levelData.TryGetValue(lv + 1, out var data)) break;
+                var data = SynchroLevelUp.GetStepCost(lv);
+                if (data == null) break;
                 costs[CurrencyType.Gold] += data.Gold;
                 costs[CurrencyType.CharacterExp] += data.CharacterExp;
                 costs[CurrencyType.CharacterExp2] += data.CharacterExp2;
@@ -57,7 +56,18 @@ public class SynchroDeviceOneClick : LobbyMessage
                 boxes.Add((stack, (int)count, type, unit * count));
             }
 
-            if (valid && costs.All(pair => balances.GetValueOrDefault(pair.Key) >= pair.Value))
+            if (!valid)
+            {
+                var reason = lv != targetLv ? "unsupported level" : "invalid item selection";
+                Logging.WriteLine($"[Synchro] Rejected {user.SynchroDeviceLevel} -> {targetLv}: {reason}", LogType.Warning);
+            }
+            else if (costs.Any(pair => balances.GetValueOrDefault(pair.Key) < pair.Value))
+            {
+                var missing = costs.Where(p => balances.GetValueOrDefault(p.Key) < p.Value)
+                    .Select(p => $"{p.Key} short by {p.Value - balances.GetValueOrDefault(p.Key)}");
+                Logging.WriteLine($"[Synchro] Rejected {user.SynchroDeviceLevel} -> {targetLv}: {string.Join(", ", missing)}", LogType.Warning);
+            }
+            else
             {
                 if (boxes.Count > 0)
                 {
