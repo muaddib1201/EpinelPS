@@ -529,7 +529,7 @@ await Run("both amplification paths use the 350 price to reach 351", async () =>
         user.Currency[CurrencyType.CharacterExp] = 50_478_800;
         user.Currency[CurrencyType.CharacterExp2] = 10_000;
         int result = id == 833 ? (await UpgradeDevice(id, 351)).SynchroLv :
-            (await Send<ResSynchroLevelUp>(id, "/character/synchrodevice/levelup", new ReqSynchroLevelUp())).SynchroLv;
+            (await Send<ResSynchroLevelUp>(id, "/character/SynchroDevice/LevelUp", new ReqSynchroLevelUp())).SynchroLv;
         Check(result == 351 && user.SynchroDeviceLevel == 351 && UpgradeCount(id) == 1 &&
             user.GetCurrencyVal(CurrencyType.Gold) == 0 && user.GetCurrencyVal(CurrencyType.CharacterExp) == 0 &&
             user.GetCurrencyVal(CurrencyType.CharacterExp2) == 0, "wrong price at the tier boundary");
