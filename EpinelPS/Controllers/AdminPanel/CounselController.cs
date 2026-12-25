@@ -1,10 +1,13 @@
 using EpinelPS.Data;
 using EpinelPS.Database;
+using EpinelPS.Models;
+using EpinelPS.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace EpinelPS.Controllers.AdminPanel;
 
 [Route("admin/Users/{id}/Counsel")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class CounselController : Controller
 {
     [HttpGet]
@@ -27,14 +30,68 @@ public class CounselController : Controller
                 nameCode = r.NameCode,
                 name = LocaleNameResolver.Resolve(r.NameLocalkey ?? "", lang)
             }).OrderBy(r => r.name).ToArray();
-            var complete = user.BondInfo.FirstOrDefault(b => b.NameCode == nameCode)?.CounselDialogCompleteIds.ToHashSet() ?? [];
-            var dialogues = Rows(nameCode ?? 0).Select((r, i) => new
+            return Json(new { characters, dialogues = Dialogues(user, nameCode ?? 0) });
+        }
+    }
+
+    private static object[] Dialogues(User user, int nameCode)
+    {
+        var complete = user.BondInfo.FirstOrDefault(b => b.NameCode == nameCode)?.CounselDialogCompleteIds.ToHashSet() ?? [];
+        return Rows(nameCode).Select((r, i) => new
+        {
+            id = r.Id,
+            number = Number(r, i + 1),
+            unlocked = complete.Contains(r.Id)
+        }).ToArray();
+    }
+
+    [HttpGet("character/{csn:int}")]
+    public IActionResult Progress(ulong id, int csn) => CharacterProgress(id, csn, null);
+
+    [HttpPost("character/{csn:int}/max-bond")]
+    [ValidateAntiForgeryToken]
+    public IActionResult MaxBond(ulong id, int csn, [FromForm] int nameCode) => CharacterProgress(id, csn, nameCode);
+
+    private IActionResult CharacterProgress(ulong id, int csn, int? maximizeFor)
+    {
+        if (!AdminController.CheckAuth(HttpContext)) return Unauthorized();
+        if (!ModelState.IsValid || csn <= 0) return BadRequest();
+        if (JsonDb.GetUser(id) is not { } user) return NotFound();
+        lock (user)
+        lock (JsonDb.SaveLock)
+        {
+            if (!JsonDb.Instance.Users.Contains(user)) return Conflict();
+            var character = user.Characters.FirstOrDefault(c => c.Csn == csn);
+            if (character == null || !GameData.Instance.CharacterTable.TryGetValue(character.Tid, out var row))
+                return BadRequest();
+
+            int code = row.NameCode;
+            int cap = row.OriginalRare == OriginalRareType.R ? 0 : user.GetMaxAttractiveLevel(code);
+            var bond = user.BondInfo.FirstOrDefault(b => b.NameCode == code);
+            if (maximizeFor.HasValue)
             {
-                id = r.Id,
-                number = Number(r, i + 1),
-                unlocked = complete.Contains(r.Id)
-            }).ToArray();
-            return Json(new { characters, dialogues });
+                if (cap == 0 || maximizeFor.Value != code) return BadRequest();
+                // Keep progress above the current limit in older or manually edited saves.
+                if (bond == null || bond.Lv < cap)
+                {
+                    var previous = bond;
+                    int index = previous == null ? -1 : user.BondInfo.IndexOf(previous);
+                    bond = previous?.Clone() ?? new NetUserAttractiveData { NameCode = code, CanCounselToday = true };
+                    bond.Lv = cap;
+                    bond.Exp = 0;
+                    if (previous == null) user.BondInfo.Add(bond);
+                    else user.BondInfo[index] = bond;
+                    try { JsonDb.Save(); }
+                    catch
+                    {
+                        if (previous == null) user.BondInfo.Remove(bond);
+                        else user.BondInfo[index] = previous;
+                        throw;
+                    }
+                    GearCombat.Invalidate(user, csn);
+                }
+            }
+            return Json(new { nameCode = code, level = bond?.Lv ?? 1, cap, dialogues = Dialogues(user, code) });
         }
     }
 

@@ -163,32 +163,6 @@
                         <small id="counselResetStatus" class="d-block mt-2" role="status"></small>
                         <small class="d-block mt-2 text-muted" data-i18n="users.modify.liberateResetHint">刷新当前解放对象的每日次数和任务，保留已累积点数与阶段。</small>
                         <small id="liberateResetStatus" class="d-block mt-2" role="status"></small>
-                        <form asp-controller="Counsel" asp-action="Unlock" asp-route-id="@Model.ID" method="post"
-                              id="counselUnlockForm" class="mt-3"
-                              data-options-url="@Url.Action("Options", "Counsel", new { id = Model.ID })">
-                            <h5 data-i18n="users.modify.counselUnlockTitle">解锁指定咨询</h5>
-                            <p class="small text-muted" data-i18n="users.modify.counselUnlockHint">解锁后可在游戏的咨询日志中回看。「一键解锁」会补齐当前角色的全部咨询。</p>
-                            <div class="row g-2">
-                                <div class="col-sm-6">
-                                    <label for="counselUnlockCharacter" class="form-label" data-i18n="users.modify.counselUnlockCharacter">角色</label>
-                                    <select name="nameCode" id="counselUnlockCharacter" class="form-select" required disabled></select>
-                                </div>
-                                <div class="col-sm-6">
-                                    <label for="counselUnlockEntry" class="form-label" data-i18n="users.modify.counselUnlockEntry">咨询序号</label>
-                                    <select name="counselTid" id="counselUnlockEntry" class="form-select" required disabled></select>
-                                </div>
-                            </div>
-                            <div class="d-flex flex-wrap gap-2 mt-2">
-                                <button type="submit" class="btn btn-accent" id="counselUnlockSelected" disabled>
-                                    <i class="fas fa-unlock me-2"></i><span data-i18n="users.modify.counselUnlockButton">解锁所选咨询</span>
-                                </button>
-                                <button type="submit" class="btn btn-accent" id="counselUnlockAll" disabled
-                                        asp-controller="Counsel" asp-action="UnlockAll" asp-route-id="@Model.ID">
-                                    <i class="fas fa-unlock-alt me-2"></i><span data-i18n="users.modify.counselUnlockAllButton">一键解锁</span>
-                                </button>
-                            </div>
-                            <small id="counselUnlockStatus" class="d-block mt-2" role="status"></small>
-                        </form>
                     </div>
 
                     <div class="cheats-section mb-4">
@@ -358,95 +332,6 @@
 </style>
 
 <script>
-    document.addEventListener('DOMContentLoaded', () => {
-        const form = document.getElementById('counselUnlockForm');
-        const character = document.getElementById('counselUnlockCharacter');
-        const entry = document.getElementById('counselUnlockEntry');
-        const selectedButton = document.getElementById('counselUnlockSelected');
-        const allButton = document.getElementById('counselUnlockAll');
-        const status = document.getElementById('counselUnlockStatus');
-        let version = 0;
-        let loading = false;
-        let saving = false;
-        const t = (key, values) => i18n.t('users.modify.' + key, values);
-
-        function updateControls() {
-            character.disabled = saving || !character.options.length;
-            entry.disabled = saving || loading || !entry.options.length;
-            selectedButton.disabled = entry.disabled || !entry.value || entry.selectedOptions[0]?.dataset.unlocked === 'true';
-            allButton.disabled = entry.disabled || !Array.from(entry.options).some(option => option.dataset.unlocked === 'false');
-        }
-        async function loadOptions(keepEntry) {
-            const current = ++version;
-            const selectedCharacter = character.value;
-            loading = true;
-            updateControls();
-            status.textContent = '';
-            try {
-                const url = new URL(form.dataset.optionsUrl, window.location.origin);
-                if (character.value) url.searchParams.set('nameCode', character.value);
-                url.searchParams.set('lang', i18n.currentLang || 'zh');
-                const response = await fetch(url);
-                if (!response.ok) throw new Error();
-                const data = await response.json();
-                if (current !== version) return;
-                character.replaceChildren();
-                for (const item of data.characters) character.add(new Option(item.name, item.nameCode));
-                if (selectedCharacter) character.value = selectedCharacter;
-                if (!selectedCharacter && character.value) return await loadOptions();
-                entry.replaceChildren();
-                for (const item of data.dialogues) {
-                    const label = String(item.number).padStart(2, '0') + ' · ' +
-                        t(item.unlocked ? 'counselUnlocked' : 'counselLocked');
-                    const option = new Option(label, item.id);
-                    option.dataset.unlocked = String(item.unlocked);
-                    entry.add(option);
-                }
-                const preferred = keepEntry && data.dialogues.find(item => String(item.id) === String(keepEntry));
-                entry.value = String((preferred || data.dialogues.find(item => !item.unlocked) || data.dialogues[0])?.id || '');
-                if (!character.options.length) status.textContent = t('counselUnlockEmpty');
-                else if (data.dialogues.length && data.dialogues.every(item => item.unlocked))
-                    status.textContent = t('counselUnlockComplete', { total: data.dialogues.length });
-                return true;
-            } catch {
-                if (current === version) { entry.replaceChildren(); status.textContent = t('counselUnlockFailed'); }
-                return false;
-            } finally {
-                if (current === version) { loading = false; updateControls(); }
-            }
-        }
-        character.addEventListener('change', () => loadOptions());
-        entry.addEventListener('change', updateControls);
-        form.addEventListener('submit', async event => {
-            event.preventDefault();
-            const all = event.submitter === allButton;
-            if ((all ? allButton : selectedButton).disabled) return;
-            const selected = entry.value;
-            const body = new FormData(form);
-            if (all) body.delete('counselTid');
-            saving = true;
-            updateControls();
-            status.textContent = '';
-            try {
-                const response = await fetch(all ? allButton.formAction : form.action, { method: 'POST', body });
-                if (!response.ok) throw new Error();
-                const result = await response.json();
-                if (await loadOptions(selected)) {
-                    status.textContent = t(all ? 'counselUnlockAllDone' : 'counselUnlockDone',
-                        { added: result.added, count: result.collected, total: result.total });
-                }
-            } catch {
-                status.textContent = t('counselUnlockFailed');
-            } finally {
-                saving = false;
-                updateControls();
-            }
-        });
-        window.addEventListener('adminui:i18n-ready', () => loadOptions(entry.value));
-        window.addEventListener('adminui:languageChanged', () => loadOptions(entry.value));
-        loadOptions();
-    });
-
     document.getElementById('counselResetForm').addEventListener('submit', async function (event) {
         event.preventDefault();
         const button = this.querySelector('button');

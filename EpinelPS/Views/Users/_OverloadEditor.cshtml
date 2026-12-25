@@ -1,8 +1,9 @@
 @model EpinelPS.Models.Admin.ModUserModel
-<section id="ol-editor" class="card mb-4" data-url="/admin/Users/Equipment/@Model.ID" data-collection-url="/admin/Users/Collection/@Model.ID">
+<section id="ol-editor" class="card mb-4" data-url="/admin/Users/Equipment/@Model.ID" data-collection-url="/admin/Users/Collection/@Model.ID"
+         data-growth-url="/admin/Users/@Model.ID/Counsel/character">
     @Html.AntiForgeryToken()
     <div class="card-header ol-line">
-        <h2 class="h5 mb-0"><i class="fas fa-tools me-2"></i>角色装备 · OVERLOAD</h2>
+        <h2 class="h5 mb-0"><i class="fas fa-user-cog me-2"></i>角色养成</h2>
         <a class="text-light" href="/admin/Configuration">全服重洗概率 ↗</a>
     </div>
     <div class="card-body">
@@ -67,6 +68,38 @@
                     <button type="button" class="btn btn-primary" id="ol-collection-max" disabled>SR 收藏品一键满级</button>
                 </div>
             </section>
+            <div class="ol-pair ol-growth">
+                <form asp-controller="Counsel" asp-action="Unlock" asp-route-id="@Model.ID" method="post"
+                      id="counselUnlockForm" class="ol-next" aria-labelledby="ol-journal-title">
+                    <div class="ol-line">
+                        <h4 class="h5 mb-0" id="ol-journal-title">咨询日志</h4>
+                        <strong id="ol-journal-count"></strong>
+                    </div>
+                    <progress id="ol-journal-progress" aria-label="咨询解锁进度" max="1" value="0"></progress>
+                    <div class="ol-line">
+                        <label for="ol-entry" class="small mb-0" data-i18n="users.modify.counselUnlockEntry">咨询序号</label>
+                        <select id="ol-entry" class="form-select" name="counselTid" disabled required></select>
+                    </div>
+                    <small id="ol-journal-status" role="status"></small>
+                    <div class="ol-actions">
+                        <button type="submit" class="btn btn-outline-secondary" id="ol-unlock" disabled
+                                data-i18n="users.modify.counselUnlockButton">解锁所选咨询</button>
+                        <button type="submit" class="btn btn-primary" id="counselUnlockAll" disabled
+                                asp-controller="Counsel" asp-action="UnlockAll" asp-route-id="@Model.ID">一键咨询</button>
+                    </div>
+                </form>
+                <section class="ol-next" aria-labelledby="ol-bond-title">
+                    <div class="ol-line">
+                        <h4 class="h5 mb-0" id="ol-bond-title">好感度</h4>
+                        <strong id="ol-bond-count"></strong>
+                    </div>
+                    <progress id="ol-bond-progress" aria-label="好感度等级进度" max="1" value="0"></progress>
+                    <small id="ol-bond-status" role="status"></small>
+                    <div class="ol-actions">
+                        <button type="button" class="btn btn-primary" id="ol-bond-max" disabled>好感度一键升满</button>
+                    </div>
+                </section>
+            </div>
             <p class="small mb-0 mt-3">保存后重新登录游戏，用该角色完成一次战役、射击场或个人突袭，再点「重新载入」。战力取自该场战斗，固定等级模式可能与大厅不同。</p>
         </div>
     </div>
@@ -106,6 +139,16 @@
     #ol-editor .ol-piece label { display:flex; align-items:center; gap:.5rem; margin:0; cursor:pointer }
     #ol-editor #ol-status { font-size:.95rem; font-weight:500 }
     #ol-editor button { white-space:normal }
+    #ol-editor .ol-growth { margin-top:1.35rem }
+    #ol-editor .ol-growth .ol-next { display:flex; flex-direction:column; gap:.85rem; margin:0; min-width:0 }
+    #ol-editor .ol-growth strong { color:inherit; font-variant-numeric:tabular-nums }
+    #ol-editor .ol-growth progress { width:100%; height:.42rem; border:0; border-radius:1rem; overflow:hidden; background:#8193a533; accent-color:#33b581 }
+    #ol-editor .ol-growth progress::-webkit-progress-bar { background:transparent }
+    #ol-editor .ol-growth progress::-webkit-progress-value { background:#33b581; border-radius:1rem }
+    #ol-editor #ol-entry { flex:1 1 9rem; min-width:0; width:auto }
+    #ol-editor .ol-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.6rem; margin-top:auto }
+    #ol-editor #ol-unlock { color:inherit; border-color:#8294a588 }
+    @@container (max-width: 54rem) { #ol-editor .ol-growth { grid-template-columns:1fr } }
 </style>
 <script>
 (() => {
@@ -114,7 +157,7 @@
     const names = ['头部', '躯干', '手臂', '腿部'];
     const roles = { Attacker:'火力型', Defender:'防御型', Supporter:'辅助型' };
     const picker = get('roster'), search = get('search'), content = get('content');
-    let roster = [], groups = new Map(), effects = new Map(), current, collection, controls = [], ticket = 0, saving = false;
+    let roster = [], groups = new Map(), effects = new Map(), current, collection, growth, controls = [], ticket = 0, saving = false;
     function message(text, error = false) {
         get('status').textContent = text;
         get('status').classList.toggle('text-danger', error);
@@ -152,6 +195,7 @@
         const mine = ++ticket;
         current = null;
         collection = null;
+        growth = null;
         content.hidden = true;
         if (!picker.value) return message('没有找到符合条件的角色。');
         message('正在读取装备…');
@@ -160,6 +204,7 @@
             if (ticket !== mine) return;
             render(view);
             loadCollection(mine);
+            loadGrowth(mine);
         } catch (error) { if (ticket === mine) message(error.message,true); }
     }
     function collectionMessage(text, error = false) {
@@ -211,6 +256,93 @@
         } catch (error) { collectionMessage(error.message,true); }
         finally { saving = false; summary(); }
     }
+    const journal = root.querySelector('#counselUnlockForm'), unlockAll = root.querySelector('#counselUnlockAll');
+    const entry = get('entry'), bondMax = get('bond-max');
+    function updateGrowthButtons() {
+        entry.disabled = saving || !growth?.dialogues.length;
+        get('unlock').disabled = entry.disabled || !entry.value || entry.selectedOptions[0]?.disabled;
+        unlockAll.disabled = saving || !growth?.dialogues.some(d => !d.unlocked);
+        bondMax.disabled = saving || !growth?.cap || growth.level >= growth.cap;
+    }
+    function growthStatus(part, text, error = false) {
+        const status = get(part + '-status');
+        status.textContent = text;
+        status.classList.toggle('text-danger', error);
+    }
+    function showGrowth(view) {
+        growth = view;
+        const items = view?.dialogues || [], total = items.length;
+        const unlocked = items.filter(d => d.unlocked).length;
+        const cap = view?.cap || 0, level = view?.level || 0;
+        const full = cap && level >= cap;
+        get('journal-count').textContent = total ? '已解锁 ' + unlocked + ' / ' + total : '';
+        get('bond-count').textContent = cap ? 'Lv.' + level + ' / ' + cap : '';
+        get('journal-progress').max = total || 1;
+        get('journal-progress').value = unlocked;
+        get('bond-progress').max = cap || 1;
+        get('bond-progress').value = Math.min(level, cap);
+        entry.replaceChildren();
+        for (const d of items) {
+            const label = String(d.number).padStart(2,'0') + ' · ' + (d.unlocked ? '已解锁' : '未解锁');
+            const option = new Option(label, d.id);
+            option.disabled = d.unlocked;
+            entry.add(option);
+        }
+        if (total) entry.value = String((items.find(d => !d.unlocked) || items[0]).id);
+        else entry.add(new Option(view ? '暂无可解锁的咨询' : '正在读取…', ''));
+        unlockAll.textContent = total && unlocked === total ? '咨询已全部解锁' : '一键咨询';
+        bondMax.textContent = full ? '好感度已满' : '好感度一键升满';
+        growthStatus('journal', !view ? '' : !total ? '该角色没有咨询日志。' :
+            unlocked === total ? '全部咨询已解锁，可在游戏内回看。' : '一键咨询会解锁剩余日志，不消耗次数，也不改变好感度。');
+        growthStatus('bond', !view ? '正在读取好感度…' : !cap ? '该角色不支持好感度。' :
+            full ? '已达到当前突破上限。' : '仅将当前角色的好感度升至 Lv.' + cap + '，不消耗礼物，不代领奖励。');
+        updateGrowthButtons();
+    }
+    async function loadGrowth(mine) {
+        showGrowth(null);
+        try {
+            const view = await request('/' + current.csn, null, root.dataset.growthUrl);
+            if (ticket === mine) showGrowth(view);
+        } catch (error) {
+            if (ticket !== mine) return;
+            entry.replaceChildren(new Option('读取失败', ''));
+            for (const part of ['journal','bond']) growthStatus(part, error.message, true);
+        }
+    }
+    async function saveGrowth(button) {
+        if (saving || !current || !growth || button.disabled) return;
+        const bond = button === bondMax, all = button === unlockAll;
+        const part = bond ? 'bond' : 'journal';
+        const body = new FormData(journal);
+        body.set('nameCode',growth.nameCode);
+        if (bond || all) body.delete('counselTid');
+        const url = bond ? root.dataset.growthUrl + '/' + current.csn + '/max-bond' :
+            all ? unlockAll.formAction : journal.action;
+        saving = true;
+        summary();
+        growthStatus(part, '正在保存…');
+        try {
+            const response = await fetch(url, {method:'POST',body});
+            if (!response.ok) throw new Error();
+            const result = await response.json();
+            if (bond) {
+                showGrowth(result);
+                get('combat').textContent = '战力待同步';
+                growthStatus(part, '好感度已升至 Lv.' + result.level + '。请重新登录游戏以同步。');
+            } else {
+                await loadGrowth(ticket);
+                if (growth) growthStatus(part, '已新增 ' + result.added + ' 条咨询。重新进入咨询界面即可回看。');
+            }
+        } catch {
+            growthStatus(part, '保存失败，请重新载入并核对角色。', true);
+        } finally { saving = false; summary(); }
+    }
+    entry.onchange = updateGrowthButtons;
+    journal.onsubmit = event => {
+        event.preventDefault();
+        saveGrowth(event.submitter === unlockAll ? unlockAll : get('unlock'));
+    };
+    bondMax.onclick = () => saveGrowth(bondMax);
     function card(slot, preview) {
         const box = node('div','ol-data'), line = node('div','ol-line');
         const worn = current.slots[slot.slot];
@@ -327,6 +459,7 @@
         return { box, toggle, slot, value:() => ({slot:slot.slot,level:+level.value,effects:rows.map(r => +r.tier.value)}) };
     }
     function summary() {
+        updateGrowthButtons();
         const selected = controls.filter(x => x.toggle.checked);
         get('save').disabled = saving || !selected.length;
         const plan = current?.recommendation;

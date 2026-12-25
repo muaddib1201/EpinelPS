@@ -162,12 +162,16 @@ string token = Regex.Match(page, "name=\"__RequestVerificationToken\"[^>]*value=
 Check(token.Length > 0, "fixture antiforgery token was not issued");
 int passes = 0, failures = 0;
 
-await Run("user edit page renders an independent authenticated unlock form", async () =>
+await Run("character panel shares a single roster for equipment, consultation and bond", async () =>
 {
     var html = await http.GetStringAsync($"/admin/Users/Modify/{target}");
     Check(Regex.IsMatch(html, $"<form\\b[^>]*action=\"/admin/Users/{target}/Counsel/unlock\""), "unlock form is missing");
     Check(html.Contains($"formaction=\"/admin/Users/{target}/Counsel/unlock-all\"") && html.Contains("id=\"counselUnlockAll\""),
         "bulk button is missing its per-account route");
+    Check(html.Contains($"data-growth-url=\"/admin/Users/{target}/Counsel/character\"") &&
+        html.Contains("id=\"ol-bond-max\"") && !html.Contains("id=\"counselUnlockCharacter\"") &&
+        html.IndexOf("id=\"counselUnlockForm\"", StringComparison.Ordinal) > html.IndexOf("id=\"ol-roster\"", StringComparison.Ordinal),
+        "missing integrated controls or duplicate picker");
     int depth = 0;
     foreach (Match tag in Regex.Matches(html, "</?form\\b[^>]*>", RegexOptions.IgnoreCase))
     {
@@ -313,6 +317,82 @@ await Run("bulk unlock refuses missing or unowned selections", async () =>
     Check((await PostAll(9999, queen)).StatusCode == HttpStatusCode.NotFound, "missing user was accepted");
     Check(JsonConvert.SerializeObject(State()) == before, "invalid bulk selection changed stored data");
 });
+await Run("character panel reads by owned CSN and caps bond at current limit without changing anything else", async () =>
+{
+    var player = Current(target);
+    var c = player.Characters.Single(c => c.Csn == 2);
+    c.Grade = 1;
+    var bond = player.BondInfo.Single(b => b.NameCode == anotherCharacter.NameCode);
+    bond.Exp = 57;
+    var expected = JToken.FromObject(State());
+    var view = JObject.Parse(await http.GetStringAsync(Panel(target, 2)));
+    Check(view.Value<int>("nameCode") == bond.NameCode && view.Value<int>("level") == 1 &&
+        view.Value<int>("cap") == 20 && view["dialogues"]!.Any(d => d.Value<int>("id") == foreignDialogue.Id &&
+        d.Value<bool>("unlocked")), "panel returned a different character");
+    Check(JToken.DeepEquals(expected, JToken.FromObject(State())), "view mutated save");
+    using var response = await MaxBond(target, 2, bond.NameCode);
+    response.EnsureSuccessStatusCode();
+    var receipt = JObject.Parse(await response.Content.ReadAsStringAsync());
+    Check(receipt.Value<int>("level") == 20 && receipt.Value<int>("cap") == 20, "incorrect max level");
+    var updated = expected["Users"]![0]!["BondInfo"]![1]!;
+    updated["Lv"] = 20;
+    updated["Exp"] = 0;
+    Reload();
+    Check(JToken.DeepEquals(expected, JToken.FromObject(State())), "maxing altered diary, rewards, usage, other characters or account");
+    var game = await Send<ResGetAttractiveList>(target, "/character/attractive/get", new ReqGetAttractiveList());
+    Check(game.Attractives.Single(b => b.NameCode == anotherCharacter.NameCode).Lv == 20, "game still sees old bond");
+});
+await Run("bond cap follows breakthrough, supports missing bonds and never reduces progress on repeat", async () =>
+{
+    var c = Current(legacy).Characters.Single();
+    foreach (var (grade, cap) in new[] { (0, 10), (1, 20), (2, 30), (3, 40) })
+    {
+        c.Grade = grade;
+        using var response = await MaxBond(legacy, 1, queen);
+        response.EnsureSuccessStatusCode();
+        Check(Current(legacy).BondInfo.Single().Lv == cap, "wrong cap for Queen grade " + grade);
+    }
+    var before = JToken.FromObject(State());
+    Directory.CreateDirectory(savePath + ".tmp");
+    try
+    {
+        foreach (ulong id in new[] { legacy, target })
+            (await MaxBond(id, 1, queen)).EnsureSuccessStatusCode();
+        Check(JToken.DeepEquals(before, JToken.FromObject(State())), "repeat or lower cap overwrote progress");
+    }
+    finally { Directory.Delete(savePath + ".tmp"); }
+});
+await Run("non-Pilgrim caps at 30 and mass-produced units cannot gain bond", async () =>
+{
+    var user = Current(legacy);
+    var c = user.Characters.Single();
+    c.Grade = 3;
+    var standard = data.CharacterTable.Values.First(x => x.NameCode == 5007);
+    c.Tid = standard.Id;
+    (await MaxBond(legacy, 1, standard.NameCode)).EnsureSuccessStatusCode();
+    Check(user.BondInfo.Single().Lv == 30, "standard SSR cap");
+    var rare = data.CharacterTable.Values.First(x => x.OriginalRare == OriginalRareType.R && x.IsVisible);
+    c.Tid = rare.Id;
+    var view = JObject.Parse(await http.GetStringAsync(Panel(legacy, 1)));
+    Check(view.Value<int>("cap") == 0 && (await MaxBond(legacy, 1, rare.NameCode)).StatusCode == HttpStatusCode.BadRequest &&
+        user.BondInfo.Count == 1, "unsupported bond created");
+});
+await Run("max bond rejects stale and unowned selections and rolls back failed saves", async () =>
+{
+    var before = JToken.FromObject(State());
+    var disk = File.ReadAllText(savePath);
+    Check((await MaxBond(target, 2, queen)).StatusCode == HttpStatusCode.BadRequest, "stale selector accepted");
+    Check((await MaxBond(target, 900, queen)).StatusCode == HttpStatusCode.BadRequest, "unknown character accepted");
+    Check((await MaxBond(9999, 1, queen)).StatusCode == HttpStatusCode.NotFound, "unknown user accepted");
+    Directory.CreateDirectory(savePath + ".tmp");
+    try
+    {
+        Check((await MaxBond(target, 2, anotherCharacter.NameCode)).StatusCode == HttpStatusCode.InternalServerError, "failed save reported success");
+        Check((await MaxBond(legacy, 1, queen)).StatusCode == HttpStatusCode.InternalServerError, "legacy save reported success");
+    }
+    finally { Directory.Delete(savePath + ".tmp"); }
+    Check(JToken.DeepEquals(before, JToken.FromObject(State())) && File.ReadAllText(savePath) == disk, "failed save changed state");
+});
 await Run("authentication, CSRF and POST-only policy protect unlock and listing", async () =>
 {
     var anonymousCookies = new CookieContainer();
@@ -321,9 +401,15 @@ await Run("authentication, CSRF and POST-only policy protect unlock and listing"
     Check((await anon.GetAsync($"/admin/Users/{target}/Counsel?nameCode={queen}")).StatusCode == HttpStatusCode.Unauthorized, "anonymous list was exposed");
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock", Form(queen, fourth))).StatusCode == HttpStatusCode.Unauthorized, "anonymous unlock accepted");
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock-all", BulkForm(queen))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bulk unlock accepted");
+    var maxUrl = Panel(target, 2) + "/max-bond";
+    Check((await anon.GetAsync(Panel(target, 2))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bond listing");
+    Check((await anon.PostAsync(maxUrl, BulkForm(anotherCharacter.NameCode))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bond update");
+    Check((await http.GetAsync(maxUrl)).StatusCode == HttpStatusCode.MethodNotAllowed, "GET allowed on max bond");
+    Check((await http.PostAsync(maxUrl, new FormUrlEncodedContent([new("nameCode", anotherCharacter.NameCode.ToString())]))).StatusCode == HttpStatusCode.BadRequest, "no CSRF check");
     string playerToken = new PasetoBuilder().Use(ProtocolVersion.V4, Purpose.Local).WithKey(testKey, Encryption.SymmetricKey)
         .AddClaim("userId", other).Expiration(DateTime.UtcNow.AddMinutes(5)).Encode();
     anon.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
+    Check((await anon.PostAsync(maxUrl, BulkForm(anotherCharacter.NameCode))).StatusCode == HttpStatusCode.Unauthorized, "non-admin bond update");
     Check((await anon.GetAsync($"/admin/Users/{target}/Counsel?nameCode={queen}")).StatusCode == HttpStatusCode.Unauthorized, "non-admin listing was accepted");
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock", Form(queen, fourth))).StatusCode == HttpStatusCode.Unauthorized, "non-admin unlock accepted");
     Check((await http.PostAsync($"/admin/Users/{target}/Counsel/unlock", new FormUrlEncodedContent([new("nameCode", queen.ToString()), new("counselTid", fourth.ToString())]))).StatusCode == HttpStatusCode.BadRequest, "tokenless unlock accepted");
@@ -337,6 +423,8 @@ await Run("authentication, CSRF and POST-only policy protect unlock and listing"
 Console.WriteLine($"RESULT: {passes} passed, {failures} failed");
 return failures == 0 ? 0 : 1;
 
+string Panel(ulong id, int csn) => $"/admin/Users/{id}/Counsel/character/{csn}";
+Task<HttpResponseMessage> MaxBond(ulong id, int csn, int code) => http.PostAsync(Panel(id, csn) + "/max-bond", BulkForm(code));
 FormUrlEncodedContent BulkForm(int nameCode) => new([new("nameCode", nameCode.ToString()), new("__RequestVerificationToken", token)]);
 Task<HttpResponseMessage> PostAll(ulong id, int nameCode) => http.PostAsync($"/admin/Users/{id}/Counsel/unlock-all", BulkForm(nameCode));
 async Task<JObject> UnlockAll(ulong id, int nameCode)
