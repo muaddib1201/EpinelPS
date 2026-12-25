@@ -744,15 +744,13 @@ await Run("OL preview permits only in-piece permutations, persists the exact ord
     reordered[0] = reordered[0] with { Effects = [ids[0],ids[2],ids[1]] };
     var updated = OverloadEditor.Save(user,1001,new(locked.Revision,reordered,true));
     Check(updated.Slots[0].Locked[0] && updated.Slots[0].Effects.SequenceEqual(reordered[0].Effects), "lock changed on shuffle");
-    Reset(3110701,0);
-    user = Current();
-    user.Characters[0].Tid = data.CharacterTable.Values.First(c=>c.NameCode==5049).Id;
-    var sparse = View();
-    var moveGap = Plan(sparse).ToArray();
-    var two = moveGap[0].Effects;
-    Check(two[0] != 0 && two[1] != 0 && two[2] == 0, "sparse order");
-    moveGap[0] = moveGap[0] with { Effects = [two[0],0,two[1]] };
-    Reject(sparse,moveGap);
+    // All character picks now fill 12 rows. Exercise gap protection with a synthetic preview.
+    var matches = typeof(OverloadRecommendation).GetMethod("MatchesPreview", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<GearChoice, GearChoice, GearSlot, bool>>();
+    var piece = start.Slots[0];
+    var sparse = new GearChoice(0, 5, [7000515, 7000815, 0]);
+    Check(matches(sparse with { Effects = [7000815, 7000515, 0] }, sparse, piece), "valid sparse permutation rejected");
+    Check(!matches(sparse with { Effects = [7000515, 0, 7000815] }, sparse, piece), "gap moved on shuffle");
     return Task.CompletedTask;
 });
 
