@@ -2,6 +2,9 @@ using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.Utils;
 using Google.Protobuf.WellKnownTypes;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("SoloRaidMuseumRegression")]
 
 namespace EpinelPS.LobbyServer.SoloraidMuseum;
 
@@ -41,16 +44,32 @@ internal static class SoloRaidMuseumHelper
             response.GroupInfoList.Add(info);
         }
 
-        var now = DateTime.UtcNow;
-        var weekStart = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
-        response.WeeklyBuff = new NetSoloRaidMuseumWeeklyBuff
-        {
-            CurrentMuseumWeeklyBuffGroupTableId = GameData.Instance.MuseumWeeklyBuffGroupTable.Keys.DefaultIfEmpty().Max(),
-            WeeklyBuffStartDate = Timestamp.FromDateTime(DateTime.SpecifyKind(weekStart, DateTimeKind.Utc)),
-            WeeklyBuffEndDate = Timestamp.FromDateTime(DateTime.SpecifyKind(weekStart.AddDays(7), DateTimeKind.Utc)),
-            WeeklyBuffSeasonEndDate = Timestamp.FromDateTime(DateTime.SpecifyKind(weekStart.AddDays(7), DateTimeKind.Utc)),
-        };
+        response.WeeklyBuff = GetWeeklyBuff(DateTime.UtcNow, JsonDb.Instance.ResetHourUtcTime,
+            GameData.Instance.MuseumWeeklyBuffGroupTable.Values);
         return response;
+    }
+
+    internal static NetSoloRaidMuseumWeeklyBuff GetWeeklyBuff(DateTime utc, int resetHourUtc,
+        IReadOnlyCollection<MuseumWeeklyBuffGroupRecord_Raw> groups)
+    {
+        var start = WeeklyReset.Start(utc, resetHourUtc);
+        var season = groups.MaxBy(g => g.SeasonId)?.SeasonId;
+        var rotation = groups.Where(g => g.SeasonId == season)
+            .OrderBy(g => g.WeekCount).ThenBy(g => g.Id).ToArray();
+
+        // The table has no calendar anchor. Keep group 304 for the week of Dec 22,
+        // 2026 and start the next cycle on the Dec 29 game reset, even across years.
+        var anchor = WeeklyReset.Start(new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc), resetHourUtc);
+        int weeks = (start - anchor).Days / 7;
+        int count = Math.Max(1, rotation.Length);
+        int index = ((weeks % count) + count) % count;
+        return new NetSoloRaidMuseumWeeklyBuff
+        {
+            CurrentMuseumWeeklyBuffGroupTableId = rotation.Length == 0 ? 0 : rotation[index].Id,
+            WeeklyBuffStartDate = Timestamp.FromDateTime(start),
+            WeeklyBuffEndDate = Timestamp.FromDateTime(start.AddDays(7)),
+            WeeklyBuffSeasonEndDate = Timestamp.FromDateTime(start.AddDays(7 * (count - index))),
+        };
     }
 
     public static ResGetSoloRaidMuseumGroupData GetGroupData(User user, int groupId)

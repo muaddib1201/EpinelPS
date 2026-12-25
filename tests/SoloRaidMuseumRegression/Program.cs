@@ -4,6 +4,7 @@ using EpinelPS;
 using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.LobbyServer;
+using EpinelPS.LobbyServer.SoloraidMuseum;
 using EpinelPS.Models;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Http;
@@ -52,6 +53,60 @@ if (reload)
     Check((await Squad(other, 301, (long)self)).SquadList.Sum(s => s.Damage) == reaperDamage, "persisted details differ");
     return 0;
 }
+
+await Test("museum buffs rotate at game reset across the year and cover every stage once", () =>
+{
+    // Tuesday 04:00 at UTC+8 is Monday 20:00 UTC.
+    var first = new DateTime(2026, 12, 28, 20, 0, 0, DateTimeKind.Utc);
+    var groups = data.MuseumWeeklyBuffGroupTable.Values;
+    NetSoloRaidMuseumWeeklyBuff At(DateTime utc) => SoloRaidMuseumHelper.GetWeeklyBuff(utc, 20, groups);
+    int[][] expectedStages = [[101, 301], [102, 202], [103, 203], [201, 302, 303]];
+    for (int week = -4; week <= 4; week++)
+    {
+        var start = first.AddDays(7 * week);
+        int slot = (week + 4) % 4;
+        var buff = At(start);
+        int id = buff.CurrentMuseumWeeklyBuffGroupTableId;
+        Check(id == 301 + slot, $"week {week}: wrong group {id}");
+        Check(buff.WeeklyBuffStartDate.ToDateTime() == start &&
+              buff.WeeklyBuffEndDate.ToDateTime() == start.AddDays(7) &&
+              buff.WeeklyBuffSeasonEndDate.ToDateTime() == start.AddDays(7 * (4 - slot)),
+            $"week {week}: incorrect countdown");
+        Check(At(start.AddDays(7).AddTicks(-1)).Equals(buff), $"week {week}: changed before reset");
+        var targets = data.MuseumWeeklyBuffTable.Values.Where(x => x.GroupId == id).Select(x => x.StageId).Order();
+        Check(targets.SequenceEqual(expectedStages[slot]), $"group {id}: wrong bosses");
+    }
+    return Task.CompletedTask;
+});
+
+await Test("museum uses configured hour, latest season and week order rather than group IDs", () =>
+{
+    MuseumWeeklyBuffGroupRecord_Raw[] groups =
+    [
+        new() { Id = 999, SeasonId = 1, WeekCount = 1 },
+        new() { Id = 12, SeasonId = 2, WeekCount = 2 },
+        new() { Id = 36, SeasonId = 2, WeekCount = 1 }
+    ];
+    var reset = new DateTime(2026, 12, 28, 17, 0, 0, DateTimeKind.Utc);
+    NetSoloRaidMuseumWeeklyBuff At(DateTime utc) => SoloRaidMuseumHelper.GetWeeklyBuff(utc, 17, groups);
+    Check(At(reset.AddTicks(-1)).CurrentMuseumWeeklyBuffGroupTableId == 12 &&
+          At(reset).CurrentMuseumWeeklyBuffGroupTableId == 36 &&
+          At(reset.AddDays(7)).CurrentMuseumWeeklyBuffGroupTableId == 12 &&
+          At(reset.AddDays(14)).Equals(At(reset.AddDays(16))), "custom reset or two-week cycle broken");
+    Check(At(reset).WeeklyBuffSeasonEndDate.ToDateTime() == reset.AddDays(14), "wrong cycle end");
+    Check(SoloRaidMuseumHelper.GetWeeklyBuff(reset, 17, []).CurrentMuseumWeeklyBuffGroupTableId == 0,
+        "empty schedule advertised a group");
+    return Task.CompletedTask;
+});
+
+await Test("museum get/data sends the current weekly buff and countdown", async () =>
+{
+    NetSoloRaidMuseumWeeklyBuff Current() => SoloRaidMuseumHelper.GetWeeklyBuff(DateTime.UtcNow,
+        State().ResetHourUtcTime, data.MuseumWeeklyBuffGroupTable.Values);
+    var before = Current();
+    var reply = await Send<ResGetSoloRaidMuseumData>(self, "/soloraidmuseum/get/data", new ReqGetSoloRaidMuseumData());
+    Check(before.Equals(reply.WeeklyBuff) || Current().Equals(reply.WeeklyBuff), "wrong weekly buff on the wire");
+});
 
 await Test("empty stages retain mission slots and the viewer without invented competitors", async () =>
 {
