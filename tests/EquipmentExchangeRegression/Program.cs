@@ -746,7 +746,7 @@ await Run("OL preview permits only in-piece permutations, persists the exact ord
     Check(updated.Slots[0].Locked[0] && updated.Slots[0].Effects.SequenceEqual(reordered[0].Effects), "lock changed on shuffle");
     // All character picks now fill 12 rows. Exercise gap protection with a synthetic preview.
     var matches = typeof(OverloadRecommendation).GetMethod("MatchesPreview", BindingFlags.Static | BindingFlags.NonPublic)!
-        .CreateDelegate<Func<GearChoice, GearChoice, GearSlot, bool>>();
+        .CreateDelegate<Func<GearChoice, GearChoice, EpinelPS.Services.GearSlot, bool>>();
     var piece = start.Slots[0];
     var sparse = new GearChoice(0, 5, [7000515, 7000815, 0]);
     Check(matches(sparse with { Effects = [7000815, 7000515, 0] }, sparse, piece), "valid sparse permutation rejected");
