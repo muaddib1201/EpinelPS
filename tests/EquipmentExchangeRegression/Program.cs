@@ -614,12 +614,36 @@ await Run("combat requires a matching game report after inventory refresh and ex
     Check(Read().Reading == null,"skill change left an old power reading");
 });
 
-await Run("all 208 NIKKE Hub builds respect slot and group limits, leave only deliberate gaps and never guess variants", () =>
+await Run("all 208 NIKKE Hub builds respect slot and group limits, fill all 12 rows and never guess variants", () =>
 {
     var empty = Enumerable.Range(0,4).Select(i => new EpinelPS.Services.GearSlot(i,0,0,false,new int[3],new bool[3],false,"")).ToArray();
     var catalog = OverloadEditor.Effects().ToDictionary(x => x.Id);
     var slugs = new HashSet<string>();
-    int incomplete = 0;
+    // The default character-page pick differs from per-option ideal counts for these builds.
+    // Each has four elemental damage and four attack lines, plus the following four lines.
+    const int ammo = 100300, critDamage = 100800, critRate = 100700, chargeDamage = 100500,
+        chargeSpeed = 100600, hitRate = 100200;
+    var picks = new Dictionary<string, int[]>
+    {
+        ["neon"] = [critDamage, critDamage, critDamage, critRate],
+        ["signal"] = [ammo, ammo, critDamage, critRate],
+        ["vesti"] = [ammo, chargeDamage, chargeDamage, chargeSpeed],
+        ["eunhwa"] = [chargeSpeed, chargeSpeed, chargeSpeed, chargeSpeed],
+        ["dolla"] = [ammo, chargeDamage, chargeDamage, chargeDamage],
+        ["epinel"] = [hitRate, hitRate, hitRate, hitRate],
+        ["harran"] = [chargeSpeed, chargeSpeed, chargeSpeed, chargeSpeed],
+        ["rouge"] = [chargeSpeed, chargeSpeed, chargeSpeed, chargeSpeed],
+        ["nihilister"] = [ammo, chargeDamage, chargeDamage, chargeSpeed],
+        ["mary-bay-goddess"] = [chargeDamage, chargeDamage, chargeDamage, chargeSpeed],
+        ["volume"] = [ammo, critDamage, critDamage, critRate],
+        ["a2"] = [chargeDamage, chargeDamage, chargeDamage, chargeSpeed],
+        ["naga"] = [ammo, critDamage, critRate, critRate],
+        ["d-killer-wife"] = [chargeDamage, chargeDamage, chargeDamage, chargeSpeed],
+        ["mast-romantic-maid"] = [ammo, ammo, ammo, critDamage],
+        ["milk-blooming-bunny"] = [ammo, chargeSpeed, chargeSpeed, chargeSpeed],
+        ["velvet"] = [ammo, chargeDamage, chargeDamage, chargeDamage],
+        ["bready-santa-stollen"] = [ammo, chargeDamage, chargeDamage, chargeDamage],
+    };
     foreach (var character in data.CharacterTable.Values.Where(c => c.IsVisible).DistinctBy(c => c.NameCode))
     {
         var plan = OverloadRecommendation.Plan(character, empty);
@@ -634,9 +658,14 @@ await Run("all 208 NIKKE Hub builds respect slot and group limits, leave only de
         }
         Check(plan.Targets.Sum(t => t.Count) == actual.Length && actual.All(e => e.Tier == 15) &&
             plan.Targets.All(t => actual.Count(e => e.Group == t.Group) == t.Count), "wrong totals " + plan.Slug);
-        if (actual.Length < 12) incomplete++;
+        Check(actual.Length == 12, "missing lines for " + plan.Slug);
+        if (picks.TryGetValue(plan.Slug, out var extra))
+        {
+            int[] expected = [100100, 100100, 100100, 100100, 100400, 100400, 100400, 100400, .. extra];
+            Check(actual.Select(e => e.Group).Order().SequenceEqual(expected.Order()), "wrong character-page pick for " + plan.Slug);
+        }
     }
-    Check(slugs.Count == 208 && incomplete == 3, "incomplete snapshot");
+    Check(slugs.Count == 208 && slugs.IsSupersetOf(picks.Keys), "incomplete snapshot");
     Check(OverloadRecommendation.Plan(data.CharacterTable.Values.First(c => c.NameCode == 3015),empty) == null, "Sakura variant borrowed a recommendation");
     Check(OverloadRecommendation.Plan(data.CharacterTable[301707],empty)!.Targets.Select(t=>t.Count).SequenceEqual(new[]{4,4,1,3}), "wrong Anis");
     return Task.CompletedTask;

@@ -1,5 +1,6 @@
-// NIKKE Hub, 2026-12-15 (UTC+8). Counts from https://nikkehub.com/zh-tw/tools/overload
-// (values.*.ideal). Slugs from https://nikkehub.com/zh-tw/nikkes. Each identity
+// NIKKE Hub, 2026-12-25 (UTC+8). Default 12-line picks from https://nikkehub.com/zh-tw/nikkes/{slug}.
+// Use data.pick.rows (opt, lines). Per-option ideal counts can omit or redistribute lines.
+// Slugs from https://nikkehub.com/zh-tw/nikkes. Each identity
 // was matched against the local character, including class, corporation and shot type.
 // Keys are NameCode across limit breaks. Check NameLocalkey too, never fuzzy match a variant.
 namespace EpinelPS.Services;
@@ -8,7 +9,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
 {
     // code-dmg, atk, ammo, crit-dmg, crit-rate, charge-dmg, charge-spd, hit-rate
     internal static readonly int[] Groups = [100100, 100400, 100300, 100800, 100700, 100500, 100600, 100200];
-    internal const string Snapshot = "2026-12-15";
+    internal const string Snapshot = "2026-12-25";
     internal static NikkeHubBuild? Find(Data.CharacterRecord character) =>
         Builds.TryGetValue(character.NameCode, out var build) && character.NameLocalkey == $"Locale_Character:{build.Key}_name"
             ? build : null;
@@ -32,7 +33,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [1024] = new(307, "product-23", [4, 4, 1, 2, 1, 0, 0, 0]),
         [1025] = new(306, "soldier-ow", [4, 4, 0, 3, 1, 0, 0, 0]),
         [3001] = new(10, "rapi", [4, 4, 1, 1, 2, 0, 0, 0]),
-        [3002] = new(11, "neon", [4, 4, 0, 2, 2, 0, 0, 0]),
+        [3002] = new(11, "neon", [4, 4, 0, 3, 1, 0, 0, 0]),
         [3003] = new(20, "delta", [4, 4, 1, 0, 0, 3, 0, 0]),
         [3004] = new(240, "rumani", [4, 4, 0, 0, 0, 3, 1, 0]),
         [3005] = new(12, "anis", [4, 4, 1, 0, 0, 3, 0, 0]),
@@ -63,15 +64,15 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5012] = new(220, "snow-white", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5013] = new(231, "isabel", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5014] = new(150, "julia", [4, 4, 0, 2, 2, 0, 0, 0]),
-        [5015] = new(22, "signal", [4, 4, 2, 0, 2, 0, 0, 0]),
+        [5015] = new(22, "signal", [4, 4, 2, 1, 1, 0, 0, 0]),
         [5016] = new(30, "poli", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5017] = new(32, "miranda", [4, 4, 0, 0, 0, 0, 0, 4]),
         [5018] = new(70, "brid", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5019] = new(71, "soline", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5020] = new(72, "diesel", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5021] = new(80, "centi", [4, 4, 1, 0, 0, 1, 2, 0]),
-        [5022] = new(91, "vesti", [4, 4, 0, 0, 0, 4, 0, 0]),
-        [5023] = new(92, "eunhwa", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5022] = new(91, "vesti", [4, 4, 1, 0, 0, 2, 1, 0]),
+        [5023] = new(92, "eunhwa", [4, 4, 0, 0, 0, 0, 4, 0]),
         [5024] = new(101, "drake", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5025] = new(110, "crow", [4, 4, 0, 0, 0, 0, 0, 4]),
         [5026] = new(130, "mary", [4, 4, 0, 2, 2, 0, 0, 0]),
@@ -84,29 +85,29 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5033] = new(190, "ludmilla", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5034] = new(200, "rupee", [4, 4, 2, 1, 1, 0, 0, 0]),
         [5035] = new(201, "yan", [4, 4, 0, 0, 0, 0, 4, 0]),
-        [5036] = new(202, "dolla", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5036] = new(202, "dolla", [4, 4, 1, 0, 0, 3, 0, 0]),
         [5037] = new(212, "novel", [4, 4, 2, 1, 1, 0, 0, 0]),
-        [5038] = new(241, "epinel", [4, 4, 2, 0, 2, 0, 0, 0]),
+        [5038] = new(241, "epinel", [4, 4, 0, 0, 0, 0, 0, 4]),
         [5039] = new(242, "folkwang", [4, 4, 2, 1, 1, 0, 0, 0]),
         [5040] = new(221, "rapunzel", [4, 4, 0, 0, 0, 2, 2, 0]),
         [5041] = new(222, "scarlet", [4, 4, 2, 2, 0, 0, 0, 0]),
-        [5042] = new(230, "harran", [4, 4, 2, 0, 0, 2, 0, 0]),
+        [5042] = new(230, "harran", [4, 4, 0, 0, 0, 0, 4, 0]),
         [5043] = new(232, "noah", [4, 4, 1, 0, 0, 3, 0, 0]),
         [5044] = new(260, "modernia", [4, 4, 2, 0, 2, 0, 0, 0]),
         [5045] = new(280, "rosanna", [4, 4, 2, 2, 0, 0, 0, 0]),
         [5046] = new(310, "ade", [4, 4, 2, 1, 1, 0, 0, 0]),
         [5048] = new(321, "marciana", [4, 4, 1, 2, 1, 0, 0, 0]),
-        [5049] = new(272, "rouge", [4, 4, 0, 0, 0, 0, 0, 0]),
+        [5049] = new(272, "rouge", [4, 4, 0, 0, 0, 0, 4, 0]),
         [5050] = new(311, "cocoa", [4, 4, 1, 0, 0, 2, 1, 0]),
         [5051] = new(312, "soda", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5053] = new(361, "kilo", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5054] = new(381, "biscuit", [4, 4, 0, 0, 0, 4, 0, 0]),
         [5055] = new(400, "guilty", [4, 4, 1, 2, 1, 0, 0, 0]),
-        [5056] = new(261, "nihilister", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5056] = new(261, "nihilister", [4, 4, 1, 0, 0, 2, 1, 0]),
         [5059] = new(401, "sin", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5061] = new(233, "dorothy", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5063] = new(351, "anchor", [4, 4, 1, 0, 0, 2, 1, 0]),
-        [5064] = new(132, "mary-bay-goddess", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5064] = new(132, "mary-bay-goddess", [4, 4, 0, 0, 0, 3, 1, 0]),
         [5065] = new(330, "crown", [4, 4, 2, 1, 1, 0, 0, 0]),
         [5066] = new(352, "helm", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5068] = new(380, "nero", [4, 4, 2, 1, 1, 0, 0, 0]),
@@ -114,7 +115,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5070] = new(432, "aria", [4, 4, 4, 0, 0, 0, 0, 0]),
         [5071] = new(14, "neon-blue-ocean", [4, 4, 3, 0, 1, 0, 0, 0]),
         [5074] = new(430, "noise", [4, 4, 0, 0, 0, 3, 1, 0]),
-        [5075] = new(431, "volume", [4, 4, 2, 2, 0, 0, 0, 0]),
+        [5075] = new(431, "volume", [4, 4, 1, 2, 1, 0, 0, 0]),
         [5077] = new(391, "ein", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5078] = new(402, "quency", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5079] = new(350, "mast", [4, 4, 1, 0, 3, 0, 0, 0]),
@@ -127,11 +128,11 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5090] = new(801, "power", [4, 4, 0, 0, 0, 2, 2, 0]),
         [5092] = new(382, "leona", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5094] = new(810, "2b", [4, 0, 0, 4, 4, 0, 0, 0]),
-        [5095] = new(811, "a2", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5095] = new(811, "a2", [4, 4, 0, 0, 0, 3, 1, 0]),
         [5096] = new(812, "pascal", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5097] = new(15, "anis-sparkling-summer", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5098] = new(353, "helm-aquamarine", [4, 4, 1, 2, 1, 0, 0, 0]),
-        [5099] = new(450, "naga", [4, 4, 2, 0, 2, 0, 0, 0]),
+        [5099] = new(450, "naga", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5100] = new(451, "tia", [4, 4, 1, 0, 0, 2, 1, 0]),
         [5101] = new(470, "red-hood", [4, 4, 0, 0, 0, 0, 4, 0]),
         [5102] = new(224, "snow-white-innocent-days", [4, 4, 0, 2, 2, 0, 0, 0]),
@@ -142,7 +143,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5107] = new(500, "elegg", [4, 4, 4, 0, 0, 0, 0, 0]),
         [5108] = new(820, "rem", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5109] = new(821, "emilia", [4, 4, 2, 0, 0, 0, 2, 0]),
-        [5110] = new(43, "d-killer-wife", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5110] = new(43, "d-killer-wife", [4, 4, 0, 0, 0, 3, 1, 0]),
         [5111] = new(550, "bay", [4, 4, 0, 0, 0, 4, 0, 0]),
         [5112] = new(501, "trony", [4, 4, 1, 0, 0, 1, 2, 0]),
         [5113] = new(314, "soda-twinkling-bunny", [4, 4, 0, 2, 2, 0, 0, 0]),
@@ -162,7 +163,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5127] = new(183, "maiden-ice-rose", [4, 4, 0, 0, 0, 0, 4, 0]),
         [5128] = new(182, "guillotine-winter-slayer", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5129] = new(16, "rapi-red-hood", [4, 4, 2, 1, 1, 0, 0, 0]),
-        [5130] = new(354, "mast-romantic-maid", [4, 4, 4, 0, 0, 0, 0, 0]),
+        [5130] = new(354, "mast-romantic-maid", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5131] = new(355, "anchor-innocent-maid", [4, 4, 1, 0, 0, 3, 0, 0]),
         [5132] = new(834, "rei-tentative-name", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5133] = new(835, "asuka-wille", [4, 4, 2, 1, 1, 0, 0, 0]),
@@ -182,7 +183,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5147] = new(93, "emma-tactical-upgrade", [4, 4, 3, 0, 1, 0, 0, 0]),
         [5148] = new(94, "vesti-tactical-upgrade", [4, 4, 3, 1, 0, 0, 0, 0]),
         [5149] = new(95, "eunhwa-tactical-upgrade", [4, 4, 1, 0, 0, 1, 2, 0]),
-        [5150] = new(143, "milk-blooming-bunny", [4, 4, 1, 0, 0, 0, 0, 0]),
+        [5150] = new(143, "milk-blooming-bunny", [4, 4, 1, 0, 0, 0, 3, 0]),
         [5151] = new(315, "ade-agent-bunny", [4, 4, 1, 0, 0, 2, 1, 0]),
         [5152] = new(840, "ada", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5153] = new(841, "jill", [4, 4, 0, 2, 2, 0, 0, 0]),
@@ -195,7 +196,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5160] = new(73, "brid-silent-track", [4, 4, 1, 1, 2, 0, 0, 0]),
         [5161] = new(471, "snow-white-heavy-arms", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5162] = new(582, "label", [4, 4, 1, 2, 1, 0, 0, 0]),
-        [5163] = new(316, "velvet", [4, 4, 0, 0, 0, 3, 0, 0]),
+        [5163] = new(316, "velvet", [4, 4, 1, 0, 0, 3, 0, 0]),
         [5164] = new(860, "chisato", [4, 4, 1, 0, 0, 0, 0, 3]),
         [5165] = new(861, "takina", [4, 4, 0, 2, 2, 0, 0, 0]),
         [5166] = new(113, "eh", [4, 4, 0, 0, 0, 0, 0, 4]),
@@ -221,7 +222,7 @@ internal sealed record NikkeHubBuild(int Key, string Slug, int[] Counts)
         [5186] = new(472, "scarlet-goddeath", [4, 4, 0, 3, 1, 0, 0, 0]),
         [5187] = new(473, "rapunzel-sanctuary", [4, 4, 1, 0, 0, 1, 2, 0]),
         [5188] = new(530, "sky", [4, 4, 1, 0, 0, 2, 1, 0]),
-        [5189] = new(522, "bready-santa-stollen", [4, 4, 0, 0, 0, 4, 0, 0]),
+        [5189] = new(522, "bready-santa-stollen", [4, 4, 1, 0, 0, 3, 0, 0]),
         [5190] = new(34, "quiry-blind-rudolph", [4, 4, 2, 2, 0, 0, 0, 0]),
     };
 }
