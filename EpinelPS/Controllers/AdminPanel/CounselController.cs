@@ -45,14 +45,22 @@ public class CounselController : Controller
         }).ToArray();
     }
 
+    private enum ProgressAction { Read, MaxBond, MaxSkills }
+
     [HttpGet("character/{csn:int}")]
-    public IActionResult Progress(ulong id, int csn) => CharacterProgress(id, csn, null);
+    public IActionResult Progress(ulong id, int csn) => CharacterProgress(id, csn, ProgressAction.Read);
 
     [HttpPost("character/{csn:int}/max-bond")]
     [ValidateAntiForgeryToken]
-    public IActionResult MaxBond(ulong id, int csn, [FromForm] int nameCode) => CharacterProgress(id, csn, nameCode);
+    public IActionResult MaxBond(ulong id, int csn, [FromForm] int nameCode) =>
+        CharacterProgress(id, csn, ProgressAction.MaxBond, nameCode);
 
-    private IActionResult CharacterProgress(ulong id, int csn, int? maximizeFor)
+    [HttpPost("character/{csn:int}/max-skills")]
+    [ValidateAntiForgeryToken]
+    public IActionResult MaxSkills(ulong id, int csn, [FromForm] int nameCode) =>
+        CharacterProgress(id, csn, ProgressAction.MaxSkills, nameCode);
+
+    private IActionResult CharacterProgress(ulong id, int csn, ProgressAction action, int? nameCode = null)
     {
         if (!AdminController.CheckAuth(HttpContext)) return Unauthorized();
         if (!ModelState.IsValid || csn <= 0) return BadRequest();
@@ -66,11 +74,12 @@ public class CounselController : Controller
                 return BadRequest();
 
             int code = row.NameCode;
+            if (action != ProgressAction.Read && (code <= 0 || nameCode != code)) return BadRequest();
             int cap = row.OriginalRare == OriginalRareType.R ? 0 : user.GetMaxAttractiveLevel(code);
             var bond = user.BondInfo.FirstOrDefault(b => b.NameCode == code);
-            if (maximizeFor.HasValue)
+            if (action == ProgressAction.MaxBond)
             {
-                if (cap == 0 || maximizeFor.Value != code) return BadRequest();
+                if (cap == 0) return BadRequest();
                 // Keep progress above the current limit in older or manually edited saves.
                 if (bond == null || bond.Lv < cap)
                 {
@@ -91,7 +100,31 @@ public class CounselController : Controller
                     GearCombat.Invalidate(user, csn);
                 }
             }
-            return Json(new { nameCode = code, level = bond?.Lv ?? 1, cap, dialogues = Dialogues(user, code) });
+            // SkillLevelUpHelper uses base ID + level - 1. Never populate a missing skill slot.
+            bool HasLevelTen(int skillId) => skillId > 0 &&
+                GameData.Instance.skillInfoTable.TryGetValue(skillId + 9, out var info) && info.SkillLevel == 10;
+            bool first = HasLevelTen(row.Skill1Id), second = HasLevelTen(row.Skill2Id), burst = HasLevelTen(row.UltiSkillId);
+            if (action == ProgressAction.MaxSkills)
+            {
+                if (!first && !second && !burst) return BadRequest();
+                var before = (character.Skill1Lvl, character.Skill2Lvl, character.UltimateLevel);
+                if (first) character.Skill1Lvl = Math.Max(10, character.Skill1Lvl);
+                if (second) character.Skill2Lvl = Math.Max(10, character.Skill2Lvl);
+                if (burst) character.UltimateLevel = Math.Max(10, character.UltimateLevel);
+                if (before != (character.Skill1Lvl, character.Skill2Lvl, character.UltimateLevel))
+                {
+                    try { JsonDb.Save(); }
+                    catch
+                    {
+                        (character.Skill1Lvl, character.Skill2Lvl, character.UltimateLevel) = before;
+                        throw;
+                    }
+                    GearCombat.Invalidate(user, csn);
+                }
+            }
+            int?[] skills = [first ? character.Skill1Lvl : null, second ? character.Skill2Lvl : null,
+                burst ? character.UltimateLevel : null];
+            return Json(new { nameCode = code, level = bond?.Lv ?? 1, cap, skills, dialogues = Dialogues(user, code) });
         }
     }
 

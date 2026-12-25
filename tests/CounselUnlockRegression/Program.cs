@@ -172,6 +172,7 @@ await Run("character panel shares a single roster for equipment, consultation an
         html.Contains("id=\"ol-bond-max\"") && !html.Contains("id=\"counselUnlockCharacter\"") &&
         html.IndexOf("id=\"counselUnlockForm\"", StringComparison.Ordinal) > html.IndexOf("id=\"ol-roster\"", StringComparison.Ordinal),
         "missing integrated controls or duplicate picker");
+    Check(html.Contains("id=\"ol-skills-max\"") && html.Contains("id=\"ol-skills\""), "skill controls missing");
     int depth = 0;
     foreach (Match tag in Regex.Matches(html, "</?form\\b[^>]*>", RegexOptions.IgnoreCase))
     {
@@ -393,6 +394,40 @@ await Run("max bond rejects stale and unowned selections and rolls back failed s
     finally { Directory.Delete(savePath + ".tmp"); }
     Check(JToken.DeepEquals(before, JToken.FromObject(State())) && File.ReadAllText(savePath) == disk, "failed save changed state");
 });
+await Run("max skills changes only the three levels on the selected character, survives reload and repeats safely", async () =>
+{
+    var character = Current(target).Characters.Single(c => c.Csn == 1);
+    character.Skill1Lvl = 4;
+    character.Skill2Lvl = 10;
+    character.UltimateLevel = 7;
+    var expected = JToken.FromObject(State());
+    var view = JObject.Parse(await http.GetStringAsync(Panel(target, 1)));
+    Check(view["skills"]!.Values<int>().SequenceEqual(new[] { 4, 10, 7 }), "wrong skill preview");
+    Check(JToken.DeepEquals(expected, JToken.FromObject(State())), "skill preview mutated state");
+    using var response = await MaxSkills(target, 1, queen);
+    response.EnsureSuccessStatusCode();
+    var result = JObject.Parse(await response.Content.ReadAsStringAsync());
+    Check(result["skills"]!.Values<int>().SequenceEqual(new[] { 10, 10, 10 }), "incorrect saved levels");
+    var updated = expected["Users"]![0]!["Characters"]![0]!;
+    updated["Skill1Lvl"] = updated["UltimateLevel"] = 10;
+    Reload();
+    Check(JToken.DeepEquals(expected, JToken.FromObject(State())), "skills not persisted or unrelated account data changed");
+    Directory.CreateDirectory(savePath + ".tmp");
+    try { (await MaxSkills(target, 1, queen)).EnsureSuccessStatusCode(); }
+    finally { Directory.Delete(savePath + ".tmp"); }
+});
+await Run("skill updates reject stale or missing characters and roll back all levels on save failure", async () =>
+{
+    var before = JToken.FromObject(State());
+    string disk = File.ReadAllText(savePath);
+    Check((await MaxSkills(target, 2, queen)).StatusCode == HttpStatusCode.BadRequest, "stale character accepted");
+    Check((await MaxSkills(target, 999, queen)).StatusCode == HttpStatusCode.BadRequest, "unowned character accepted");
+    Check((await MaxSkills(9999, 1, queen)).StatusCode == HttpStatusCode.NotFound, "missing user accepted");
+    Directory.CreateDirectory(savePath + ".tmp");
+    try { Check((await MaxSkills(target, 1, queen)).StatusCode == HttpStatusCode.InternalServerError, "failed skill save reported success"); }
+    finally { Directory.Delete(savePath + ".tmp"); }
+    Check(JToken.DeepEquals(before, JToken.FromObject(State())) && File.ReadAllText(savePath) == disk, "failed skill save changed state");
+});
 await Run("authentication, CSRF and POST-only policy protect unlock and listing", async () =>
 {
     var anonymousCookies = new CookieContainer();
@@ -402,6 +437,10 @@ await Run("authentication, CSRF and POST-only policy protect unlock and listing"
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock", Form(queen, fourth))).StatusCode == HttpStatusCode.Unauthorized, "anonymous unlock accepted");
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock-all", BulkForm(queen))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bulk unlock accepted");
     var maxUrl = Panel(target, 2) + "/max-bond";
+    var skillsUrl = Panel(target, 1) + "/max-skills";
+    Check((await anon.PostAsync(skillsUrl, BulkForm(queen))).StatusCode == HttpStatusCode.Unauthorized, "anonymous skill change");
+    Check((await http.GetAsync(skillsUrl)).StatusCode == HttpStatusCode.MethodNotAllowed, "GET allowed on max skills");
+    Check((await http.PostAsync(skillsUrl, new FormUrlEncodedContent([new("nameCode", queen.ToString())]))).StatusCode == HttpStatusCode.BadRequest, "missing skill CSRF check");
     Check((await anon.GetAsync(Panel(target, 2))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bond listing");
     Check((await anon.PostAsync(maxUrl, BulkForm(anotherCharacter.NameCode))).StatusCode == HttpStatusCode.Unauthorized, "anonymous bond update");
     Check((await http.GetAsync(maxUrl)).StatusCode == HttpStatusCode.MethodNotAllowed, "GET allowed on max bond");
@@ -409,6 +448,7 @@ await Run("authentication, CSRF and POST-only policy protect unlock and listing"
     string playerToken = new PasetoBuilder().Use(ProtocolVersion.V4, Purpose.Local).WithKey(testKey, Encryption.SymmetricKey)
         .AddClaim("userId", other).Expiration(DateTime.UtcNow.AddMinutes(5)).Encode();
     anon.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", playerToken);
+    Check((await anon.PostAsync(skillsUrl, BulkForm(queen))).StatusCode == HttpStatusCode.Unauthorized, "non-admin skill change");
     Check((await anon.PostAsync(maxUrl, BulkForm(anotherCharacter.NameCode))).StatusCode == HttpStatusCode.Unauthorized, "non-admin bond update");
     Check((await anon.GetAsync($"/admin/Users/{target}/Counsel?nameCode={queen}")).StatusCode == HttpStatusCode.Unauthorized, "non-admin listing was accepted");
     Check((await anon.PostAsync($"/admin/Users/{target}/Counsel/unlock", Form(queen, fourth))).StatusCode == HttpStatusCode.Unauthorized, "non-admin unlock accepted");
@@ -424,6 +464,7 @@ Console.WriteLine($"RESULT: {passes} passed, {failures} failed");
 return failures == 0 ? 0 : 1;
 
 string Panel(ulong id, int csn) => $"/admin/Users/{id}/Counsel/character/{csn}";
+Task<HttpResponseMessage> MaxSkills(ulong id, int csn, int code) => http.PostAsync(Panel(id, csn) + "/max-skills", BulkForm(code));
 Task<HttpResponseMessage> MaxBond(ulong id, int csn, int code) => http.PostAsync(Panel(id, csn) + "/max-bond", BulkForm(code));
 FormUrlEncodedContent BulkForm(int nameCode) => new([new("nameCode", nameCode.ToString()), new("__RequestVerificationToken", token)]);
 Task<HttpResponseMessage> PostAll(ulong id, int nameCode) => http.PostAsync($"/admin/Users/{id}/Counsel/unlock-all", BulkForm(nameCode));

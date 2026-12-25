@@ -18,6 +18,16 @@
                 <div><h3 class="h4 mb-1" id="ol-name"></h3><small id="ol-role"></small></div>
                 <div id="ol-combat"></div>
             </div>
+            <section class="ol-next ol-line mb-4" aria-labelledby="ol-skills-title">
+                <div>
+                    <div class="ol-line justify-content-start mb-2">
+                        <h4 id="ol-skills-title" class="h5 mb-0">技能等级</h4>
+                        <div class="ol-targets" id="ol-skills"></div>
+                    </div>
+                    <small id="ol-skills-status" role="status"></small>
+                </div>
+                <button type="button" class="btn btn-primary" id="ol-skills-max" disabled>一键技能 Lv.10</button>
+            </section>
             <section aria-labelledby="ol-current-title">
                 <div class="ol-line mb-2">
                     <h4 id="ol-current-title" class="h5 mb-0">当前装备</h4>
@@ -257,12 +267,13 @@
         finally { saving = false; summary(); }
     }
     const journal = root.querySelector('#counselUnlockForm'), unlockAll = root.querySelector('#counselUnlockAll');
-    const entry = get('entry'), bondMax = get('bond-max');
+    const entry = get('entry'), bondMax = get('bond-max'), skillsMax = get('skills-max');
     function updateGrowthButtons() {
         entry.disabled = saving || !growth?.dialogues.length;
         get('unlock').disabled = entry.disabled || !entry.value || entry.selectedOptions[0]?.disabled;
         unlockAll.disabled = saving || !growth?.dialogues.some(d => !d.unlocked);
         bondMax.disabled = saving || !growth?.cap || growth.level >= growth.cap;
+        skillsMax.disabled = saving || !growth?.skills?.some(level => level != null && level < 10);
     }
     function growthStatus(part, text, error = false) {
         const status = get(part + '-status');
@@ -271,6 +282,14 @@
     }
     function showGrowth(view) {
         growth = view;
+        const skills = view?.skills || [];
+        const available = skills.filter(level => level != null);
+        const maxed = available.length > 0 && available.every(level => level >= 10);
+        get('skills').replaceChildren(...skills.map((level,i) =>
+            node('span','',['技能 1','技能 2','爆裂技能'][i] + (level == null ? ' —' : ' · Lv.' + level))));
+        skillsMax.textContent = maxed ? '技能已满级' : '一键技能 Lv.10';
+        growthStatus('skills', !view ? '正在读取技能…' : !available.length ? '该角色没有可升级的技能。' :
+            maxed ? '当前角色的技能已全部升满。' : '只升级当前角色的技能，不消耗技能手册或信用点。');
         const items = view?.dialogues || [], total = items.length;
         const unlocked = items.filter(d => d.unlocked).length;
         const cap = view?.cap || 0, level = view?.level || 0;
@@ -306,17 +325,17 @@
         } catch (error) {
             if (ticket !== mine) return;
             entry.replaceChildren(new Option('读取失败', ''));
-            for (const part of ['journal','bond']) growthStatus(part, error.message, true);
+            for (const part of ['journal','bond','skills']) growthStatus(part, error.message, true);
         }
     }
     async function saveGrowth(button) {
         if (saving || !current || !growth || button.disabled) return;
-        const bond = button === bondMax, all = button === unlockAll;
-        const part = bond ? 'bond' : 'journal';
+        const part = button === skillsMax ? 'skills' : button === bondMax ? 'bond' : 'journal';
+        const all = button === unlockAll;
         const body = new FormData(journal);
         body.set('nameCode',growth.nameCode);
-        if (bond || all) body.delete('counselTid');
-        const url = bond ? root.dataset.growthUrl + '/' + current.csn + '/max-bond' :
+        if (part !== 'journal' || all) body.delete('counselTid');
+        const url = part !== 'journal' ? root.dataset.growthUrl + '/' + current.csn + '/max-' + part :
             all ? unlockAll.formAction : journal.action;
         saving = true;
         summary();
@@ -325,10 +344,11 @@
             const response = await fetch(url, {method:'POST',body});
             if (!response.ok) throw new Error();
             const result = await response.json();
-            if (bond) {
+            if (part !== 'journal') {
                 showGrowth(result);
                 get('combat').textContent = '战力待同步';
-                growthStatus(part, '好感度已升至 Lv.' + result.level + '。请重新登录游戏以同步。');
+                const done = part === 'skills' ? '技能已升至 Lv.10' : '好感度已升至 Lv.' + result.level;
+                growthStatus(part, done + '。请重新登录游戏以同步。');
             } else {
                 await loadGrowth(ticket);
                 if (growth) growthStatus(part, '已新增 ' + result.added + ' 条咨询。重新进入咨询界面即可回看。');
@@ -343,6 +363,7 @@
         saveGrowth(event.submitter === unlockAll ? unlockAll : get('unlock'));
     };
     bondMax.onclick = () => saveGrowth(bondMax);
+    skillsMax.onclick = () => saveGrowth(skillsMax);
     function card(slot, preview) {
         const box = node('div','ol-data'), line = node('div','ol-line');
         const worn = current.slots[slot.slot];
