@@ -14,18 +14,21 @@ public class ClearStage : LobbyMessage
 
         ResClearStage response = new();
         User user = GetUser();
-        user.ResetDataIfNeeded();
-
-        Console.WriteLine($"Stage " + req.StageId + " completed, result is " + req.BattleResult);
-
-        // TODO: check if user has already cleared this stage
-        if (req.BattleResult == 1)
+        lock (user)
         {
-            response = CompleteStage(user, req.StageId, save: false);
-        }
+            user.ResetDataIfNeeded();
+            Console.WriteLine($"Stage {req.StageId} completed, result is {req.BattleResult}");
 
-        SupportCharacterHelper.FinishBattle(user, TeamType.Default, req.StageId, req.TeamNumber, req.BattleResult);
-        JsonDb.Save();
+            // A battle opened before an admin quick clear may settle afterwards.
+            bool alreadyCleared = GameData.Instance.StageDataRecords.GetValueOrDefault(req.StageId)?.ChapterMod == ChapterMod.Hard &&
+                                  user.IsStageCompleted(req.StageId);
+            if (req.BattleResult == 1 && !alreadyCleared)
+                response = CompleteStage(user, req.StageId, save: false);
+
+            SupportCharacterHelper.FinishBattle(user, TeamType.Default, req.StageId, req.TeamNumber,
+                alreadyCleared ? 0 : req.BattleResult);
+            JsonDb.Save();
+        }
 
         await WriteDataAsync(response);
     }

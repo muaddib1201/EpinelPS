@@ -120,6 +120,16 @@
                                 <i class="fas fa-unlock-alt me-2"></i> <span data-i18n="users.modify.unlockAllSubquestMessages">Cheat：解锁所有支线对话</span>
                             </button>
                         </div>
+                        <form class="mt-3" asp-controller="HardCampaign" asp-action="HardQuickBattle" asp-route-id="@Model.ID" method="post" id="hardBattleForm">
+                            <div class="d-flex align-items-center flex-wrap gap-2">
+                                <button class="btn btn-accent" type="submit" disabled>
+                                    <i class="fas fa-bolt me-2"></i><span data-i18n="users.modify.hardBattle">困难快速战斗</span>
+                                    <strong id="hardBattleStage"></strong>
+                                </button>
+                                <button class="btn btn-outline-light btn-sm" type="button" data-i18n="users.modify.hardRefresh">刷新进度</button>
+                            </div>
+                            <small class="d-block mt-2" id="hardBattleStatus" role="status"></small>
+                        </form>
                     </div>
 
                     <div class="cheats-section mb-4">
@@ -332,6 +342,58 @@
 </style>
 
 <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const form = document.getElementById('hardBattleForm');
+        const submit = form.querySelector('button[type=submit]');
+        const refresh = form.querySelector('button[type=button]');
+        const stage = document.getElementById('hardBattleStage');
+        const status = document.getElementById('hardBattleStatus');
+        let next, cleared, notice;
+
+        function render() {
+            const t = (key, label) => i18n.t('users.modify.hard' + key, { stage: label });
+            stage.textContent = next?.label || '';
+            const hint = next?.boss ? t('Boss', next.label) : next ? t('Hint') : t('Complete');
+            const message = cleared ? t('Done', cleared) : notice ? t(notice) : '';
+            status.textContent = notice === 'Failed' ? message : [message, hint].filter(Boolean).join(' ');
+        }
+
+        async function update(clear) {
+            if (refresh.disabled || (clear && submit.disabled)) return;
+            refresh.disabled = submit.disabled = true;
+            try {
+                const options = { cache: 'no-store' };
+                if (clear) {
+                    options.method = 'POST';
+                    options.body = new FormData(form);
+                    options.body.set('stageId', next.stageId);
+                }
+                const response = await fetch(form.action, options);
+                if (!response.ok && response.status !== 409) throw new Error();
+                const result = await response.json();
+                next = result.next;
+                cleared = result.cleared;
+                notice = response.status === 409 ? 'Changed' : '';
+            } catch {
+                next = cleared = null;
+                notice = 'Failed';
+            }
+            render();
+            // Keep a double click from submitting the newly displayed stage.
+            if (clear) await new Promise(resolve => setTimeout(resolve, 600));
+            refresh.disabled = false;
+            submit.disabled = !next || next.boss;
+        }
+
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            update(true);
+        });
+        refresh.addEventListener('click', () => update(false));
+        window.addEventListener('adminui:languageChanged', render);
+        update(false);
+    });
+
     document.getElementById('counselResetForm').addEventListener('submit', async function (event) {
         event.preventDefault();
         const button = this.querySelector('button');

@@ -12,20 +12,22 @@ public class FastClear : LobbyMessage
         ReqFastClearCampaignStage req = await ReadData<ReqFastClearCampaignStage>();
 
         User user = GetUser();
-        bool firstClear = !user.IsStageCompleted(req.CampaignStageId);
-        int teamNumber = req.TeamNumber > 0 ? req.TeamNumber
-            : user.UserTeams.GetValueOrDefault((int)TeamType.Default)?.LastContentsTeamNumber ?? 1;
-        if (firstClear)
-            SupportCharacterHelper.BeginBattle(user, TeamType.Default, req.CampaignStageId, teamNumber);
-
-        Console.WriteLine($"Stage " + req.CampaignStageId + " completed using quick battle");
-
-        ResClearStage rsp = ClearStage.CompleteStage(user, req.CampaignStageId, save: false);
-        if (firstClear)
+        ResClearStage rsp = new();
+        lock (user)
         {
-            SupportCharacterHelper.FinishBattle(user, TeamType.Default, req.CampaignStageId, teamNumber, 1);
+            var stage = GameData.Instance.GetStageData(req.CampaignStageId);
+            if (!user.IsStageCompleted(req.CampaignStageId) &&
+                stage is not { ChapterMod: ChapterMod.Hard, StageCategory: StageCategory.Boss })
+            {
+                int teamNumber = req.TeamNumber > 0 ? req.TeamNumber
+                    : user.UserTeams.GetValueOrDefault((int)TeamType.Default)?.LastContentsTeamNumber ?? 1;
+                SupportCharacterHelper.BeginBattle(user, TeamType.Default, req.CampaignStageId, teamNumber);
+                Console.WriteLine($"Stage {req.CampaignStageId} completed using quick battle");
+                rsp = ClearStage.CompleteStage(user, req.CampaignStageId, save: false);
+                SupportCharacterHelper.FinishBattle(user, TeamType.Default, req.CampaignStageId, teamNumber, 1);
+                JsonDb.Save();
+            }
         }
-        JsonDb.Save();
 
         ResFastClearCampaignStage response = new()
         {
