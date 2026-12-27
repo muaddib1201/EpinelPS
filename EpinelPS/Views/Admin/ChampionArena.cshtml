@@ -218,12 +218,16 @@
                                 <summary>
                                     <span>@label</span>
                                     <span class="@(m.Winner == m.Red ? "cup-won" : "")">@players[m.Red].Name</span>
-                                    <b>@(m.Winner == 0 ? "待赛" : $"{m.RedWins} : {m.BlueWins}")</b>
+                                    <b>@(m.Winner == 0 ? "待赛" : m.Rounds.Length == 0 ? "无比分" : $"{m.RedWins} : {m.BlueWins}")</b>
                                     <span class="@(m.Winner == m.Blue ? "cup-won" : "")">@players[m.Blue].Name</span>
                                 </summary>
                                 @if (m.Size > 0)
                                 {
                                     <p>应援　@players[m.Red].Name @m.RedCheers 票　@players[m.Blue].Name @m.BlueCheers 票</p>
+                                }
+                                @if (m.Winner != 0 && m.Rounds.Length == 0)
+                                {
+                                    <p>@players[m.Winner].Name 胜。本场仅保留胜负结果，无逐局记录。</p>
                                 }
                                 @foreach (var r in m.Rounds)
                                 {

@@ -35,7 +35,7 @@ internal sealed partial class ArenaService
     private static (PhaseType Type, DateTime Start, DateTime End, int Index) Phase(ChampionSeason cup, DateTime utc)
     {
         int i = Math.Max(0, Array.FindLastIndex(Phases, p => At(cup, p.Hour) <= utc));
-        return (Phases[i].Type, At(cup, Phases[i].Hour), i + 1 < Phases.Length ? At(cup, Phases[i+1].Hour) : cup.EndUtc, i);
+        return (Phases[i].Type, At(cup, Phases[i].Hour), i + 1 < Phases.Length ? At(cup, Phases[i+1].Hour) : ResultsEnd(cup), i);
     }
 
     private static CupStage? EditingStage(PhaseType type) => type switch

@@ -132,7 +132,8 @@ internal static class ChampionAdminChecks
     }
 
     public static async Task Run(Uri address, Func<CoreInfo> state, ArenaClock clock, string save,
-        Action reload, Func<Task<ResGetChampionArena>> readEntry, Func<byte[],Task<ResGetChampionArenaReplay>> report)
+        Action reload, Func<Task<ResGetChampionArena>> readEntry, Func<byte[],Task<ResGetChampionArenaReplay>> report,
+        Func<Task<ResChampionArenaFinalList>> finals, Func<ChampionMatch,Task> rejectChanges)
     {
         const string path = "/admin/ChampionArena";
         const ulong adminId = 7018;
@@ -421,23 +422,52 @@ internal static class ChampionAdminChecks
             Check((await readEntry()).Schedule.ScheduleType.ToString() == $"Battle{size}" &&
                 Cup().Matches.Where(m => m.Size == size).All(m => m.Winner != 0), $"late close {size}");
         }
+        var championship = Cup().Matches.Single(m => m.Size == 2);
+        Check((await readEntry()).BadgeData.NextSchedule.Schedules.Single().OnlyOnce.EndAt == opening.AddDays(14).Ticks,
+            "battle screen ended the result display before next opening");
+        Cup().Cheers.Add(new((long)adminId, championship.Id, championship.Winner));
+        int RewardMails() => state().Users.Single(u => u.ID == adminId).MailDatas.Values.Count(m =>
+            m.Title?.Str == "冠军竞技场 · 应援奖励");
+        int prior = RewardMails();
         clock.Now = new DateTimeOffset(opening.AddHours(252));
         var final = await readEntry();
         Check(final.BadgeData.NextSchedule.Schedules.Single().OnlyOnce.StartAt == opening.AddDays(14).Ticks &&
             Cup().Settled && Cup().Matches.Count == 159, "final standings or next opening");
         clock.Now = clock.Now.AddHours(1);
         var gap = await readEntry();
-        Check(gap.ChampionArenaContentsState == ChampionArenaContentsState.SeasonClosed &&
-            World().Championship == null && World().ChampionResults.Count == seasons + 2, "off-season");
+        Check(gap.ChampionArenaContentsState == ChampionArenaContentsState.Success &&
+            gap.Schedule.ScheduleType == ChampionArenaScheduleType.Battle2Result &&
+            gap.Schedule.Schedules.Single().OnlyOnce.EndAt == opening.AddDays(14).Ticks &&
+            !gap.BadgeData.CanTeamSet && !gap.BadgeData.HasUncheckedBetting &&
+            RewardMails() == prior + 1 && Cup().Cheers.All(c => c.Claimed), "result display or cheer expiry");
+        var bracket = await finals();
+        var winner = bracket.Matches.Single(m => m.Type == ChampionArenaBattleType.Battle2);
+        Check(bracket.Matches.Count == 7 && winner.IsMatch && winner.WinnerUsn == championship.Winner &&
+            winner.WinnerUsn == World().ChampionResults.Last().Standings.Single(r => r.Place == 1).Id &&
+            bracket.BettingHistory == null && bracket.NonReceivedBettingHistory == null, "missing winner or stale cheer");
+        var rounds = await report(championship.Id);
+        Check(rounds.Replays.Count >= 3, "settlement dropped final rounds");
+        await rejectChanges(championship);
         reload();
+        Check(bracket.Equals(await finals()) && rounds.Equals(await report(championship.Id)) &&
+            RewardMails() == prior + 1 && World().ChampionResults.Count == seasons + 2,
+            "results changed, disappeared or paid twice on reload");
+        Console.WriteLine("PASS: champion remains visible with unchanged reports and closed rewards after restart");
+        // A recovered winner without a recording must never be simulated again.
+        Cup().Matches.Single(m => m.Size == 2).Rounds.Clear();
         EpinelPS.Utils.GameConfig.Root.ChampionOpeningDelayHours["2026-12-31"] = 3;
         clock.Now = new DateTimeOffset(opening.AddDays(14));
-        Check((await readEntry()).BadgeData.NextSchedule.Schedules.Single().OnlyOnce.StartAt ==
-            clock.Now.AddHours(3).UtcTicks, "maintenance opening");
+        var delayedResult = await readEntry();
+        Check(delayedResult.BadgeData.NextSchedule.Schedules.Single().OnlyOnce.StartAt == clock.Now.AddHours(3).UtcTicks &&
+            delayedResult.Schedule.Schedules.Single().OnlyOnce.EndAt == clock.Now.AddHours(3).UtcTicks &&
+            bracket.Equals(await finals()) && (await report(championship.Id)).Replays.Count == 0 &&
+            RewardMails() == prior + 1, "delayed opening or unavailable final recording");
+        Console.WriteLine("PASS: standings-only final preserves the winner without inventing rounds during maintenance");
         clock.Now = clock.Now.AddHours(3);
         var nextCup = await readEntry();
         Check(Cup().StartUtc == clock.Now.UtcDateTime && Cup().EndUtc == opening.AddDays(14).AddHours(253) &&
             nextCup.Schedule.Schedules.Single().OnlyOnce.EndAt == opening.AddDays(14).AddHours(55).Ticks &&
+            Cup().Matches.Count == 0 && RewardMails() == prior + 1 &&
             World().ChampionResults.Count == seasons + 2, "rollover or duplicate settlement");
         Console.WriteLine("PASS: legacy migration, six local cheer windows, break, restart and delayed opening");
     }

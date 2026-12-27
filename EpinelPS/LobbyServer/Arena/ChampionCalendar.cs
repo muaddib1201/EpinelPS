@@ -19,6 +19,11 @@ internal sealed partial class ArenaService
     private static CupWindow Window(DateTime utc) =>
         new(FirstCalendarCup.AddDays(14 * Math.Max(0, (utc - FirstCalendarCup).Days / 14)));
 
+    // EndUtc closes reward collection. Keep the final bracket available until
+    // the following season actually opens, including any maintenance delay.
+    private static DateTime ResultsEnd(ChampionSeason cup) =>
+        cup.CalendarAnchorUtc is { } anchor ? new CupWindow(anchor).Next.Start : cup.EndUtc;
+
     // Published UTC+8 cheer windows: D+2/3/4/6/7/9 23:00 through next day 20:59.
     // Local defaults for unlisted phases: one hour each for combat and results,
     // two hours between roster lock and the first cheer after a knockout roster edit.
@@ -49,6 +54,7 @@ internal sealed partial class ArenaService
             AdvanceChampionship(World, at);
             if (at < previous.EndUtc && !SwitchLegacy(previous, at)) return;
             MailUnclaimedCheers(at < previous.EndUtc ? at : previous.EndUtc);
+            if (at < ResultsEnd(previous) && previous.CalendarAnchorUtc != null) return;
             World.Championship = null;
         }
         if (at < window.Start || at >= window.End) return;

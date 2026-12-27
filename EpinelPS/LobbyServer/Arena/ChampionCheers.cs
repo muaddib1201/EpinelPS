@@ -107,10 +107,17 @@ internal sealed partial class ArenaService
 
     private void MailUnclaimedCheers(DateTime boundary)
     {
-        foreach (var b in Cup.Cheers.Where(b => !b.Claimed))
+        // The same cup remains readable after this deadline. Close losing
+        // picks too so a later visit cannot reopen a settled reward dialog.
+        for (int i = 0; i < Cup.Cheers.Count; i++)
+        {
+            var b = Cup.Cheers[i];
+            if (b.Claimed) continue;
             if (Cup.Matches.Any(m => m.Id.SequenceEqual(b.Match) && m.Winner == b.Pick) &&
                 JsonDb.GetUser((ulong)b.User) is { ManagedNpc: null } target)
                 ChampionMail(target, "冠军竞技场 · 应援奖励", CheerCredits, boundary);
+            Cup.Cheers[i] = b with { Claimed = true };
+        }
     }
 
     private static void ChampionMail(User target, string title, long amount, DateTime at)

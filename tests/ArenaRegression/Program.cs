@@ -1304,7 +1304,17 @@ if (restarting)
             () => stateProperty.SetValue(null, JsonConvert.DeserializeObject<CoreInfo>(File.ReadAllText(save))!),
             () => Post<ResGetChampionArena>(7018, "arena/champion/get", new ReqGetChampionArena()),
             id => Post<ResGetChampionArenaReplay>(7018, "arena/champion/replay",
-                new ReqGetChampionArenaReplay { MatchId = Google.Protobuf.ByteString.CopyFrom(id) })));
+                new ReqGetChampionArenaReplay { MatchId = Google.Protobuf.ByteString.CopyFrom(id) }),
+            () => Post<ResChampionArenaFinalList>(7018, "arena/champion/final", new ReqChampionArenaFinalList()),
+            async match =>
+            {
+                await Status(7018, "arena/champion/setteam", new ReqSetChampionArenaTeam(), 403);
+                await Status(7018, "arena/champion/betting", new ReqChampionArenaBetting
+                {
+                    MatchId = Google.Protobuf.ByteString.CopyFrom(match.Id),
+                    BettingUsn = match.Winner == match.Red ? match.Blue : match.Red
+                }, 409);
+            }));
 }
 Console.WriteLine($"Arena: {passed} PASS, {failed} FAIL");
 return failed == 0 ? 0 : 1;
