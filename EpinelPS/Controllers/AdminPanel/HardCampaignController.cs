@@ -9,11 +9,12 @@ namespace EpinelPS.Controllers.AdminPanel;
 [Route("admin/Users")]
 public class HardCampaignController : Controller
 {
-    private sealed record Target(int StageId, string Label, bool Boss);
+    private sealed record Target(int StageId, string Label, bool Boss, string? BossLabel, int Remaining);
+    private sealed record Plan(Target Next, int[] BeforeBoss);
 
     // The saved high-water mark can predate detailed field history. Never replay
     // older stages, and never filter out a boss when looking for the next stage.
-    private static Target? Next(User user)
+    private static Plan? BuildPlan(User user)
     {
         var stages = GameData.Instance.StageDataRecords.Values
             .Where(s => s.ChapterMod == ChapterMod.Hard && s.StageType == StageType.Main &&
@@ -23,8 +24,16 @@ public class HardCampaignController : Controller
         if (stage == null) return null;
 
         int chapter = stage.ChapterId - 1;
-        int number = GameData.Instance.GetStageIdsForChapter(chapter, false).Count(id => id <= stage.Id);
-        return new(stage.Id, $"{chapter}-{number}", stage.StageCategory == StageCategory.Boss);
+        // Keep cleared stages in the numbering. The first boss in this chapter
+        // is a hard boundary, even if field history contains gaps.
+        var ids = GameData.Instance.GetStageIdsForChapter(chapter, normal: false).Order().ToArray();
+        int start = Array.IndexOf(ids, stage.Id);
+        int boss = Array.FindIndex(ids, start, id => GameData.Instance.StageDataRecords[id].StageCategory == StageCategory.Boss);
+        bool reachable = boss > start && !user.IsStageCompleted(ids[boss]);
+        int[] beforeBoss = reachable ? ids[start..boss].Where(id => !user.IsStageCompleted(id)).ToArray() : [];
+        var target = new Target(stage.Id, $"{chapter}-{start + 1}", boss == start,
+            reachable ? $"{chapter}-{boss + 1}" : null, beforeBoss.Length);
+        return new(target, beforeBoss);
     }
 
     [HttpGet("HardQuickBattle/{id}")]
@@ -34,12 +43,12 @@ public class HardCampaignController : Controller
         if (!AdminController.CheckAuth(HttpContext)) return Unauthorized();
         var user = JsonDb.GetUser(id);
         if (user == null) return NotFound();
-        lock (user) return Json(new { next = Next(user) });
+        lock (user) return Json(new { next = BuildPlan(user)?.Next });
     }
 
     [HttpPost("HardQuickBattle/{id}")]
     [ValidateAntiForgeryToken]
-    public IActionResult HardQuickBattle(ulong id, [FromForm] int stageId)
+    public IActionResult HardQuickBattle(ulong id, [FromForm] int stageId, [FromForm] bool toBoss = false)
     {
         if (!AdminController.CheckAuth(HttpContext)) return Unauthorized();
         var user = JsonDb.GetUser(id);
@@ -47,18 +56,25 @@ public class HardCampaignController : Controller
 
         lock (user)
         {
-            var target = Next(user);
-            if (target == null || target.Boss || target.StageId != stageId)
-                return Conflict(new { next = target });
+            var plan = BuildPlan(user);
+            if (!ModelState.IsValid || plan == null || plan.Next.Boss || plan.Next.StageId != stageId ||
+                (toBoss && plan.BeforeBoss.Length == 0))
+                return Conflict(new { next = plan?.Next });
 
             // Administrative clears do not enter a squad or spend support uses.
             // Commit the mission triggers, rewards and hard map together.
-            MissionProgressDelivery.Apply(user, () =>
+            int[] stages = toBoss ? plan.BeforeBoss : [stageId];
+            int count = MissionProgressDelivery.Apply(user, () =>
             {
-                var result = ClearStage.CompleteStage(user, stageId, save: false);
-                return result.StageClearReward ?? throw new InvalidDataException($"Missing reward for hard stage {stageId}.");
+                foreach (int stage in stages)
+                {
+                    var result = ClearStage.CompleteStage(user, stage, save: false);
+                    if (result.StageClearReward == null)
+                        throw new InvalidDataException($"Missing reward for hard stage {stage}.");
+                }
+                return stages.Length;
             });
-            return Json(new { cleared = target.Label, next = Next(user) });
+            return Json(new { cleared = plan.Next.Label, count, next = BuildPlan(user)?.Next });
         }
     }
 }

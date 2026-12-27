@@ -126,7 +126,11 @@
                                     <i class="fas fa-bolt me-2"></i><span data-i18n="users.modify.hardBattle">困难快速战斗</span>
                                     <strong id="hardBattleStage"></strong>
                                 </button>
-                                <button class="btn btn-outline-light btn-sm" type="button" data-i18n="users.modify.hardRefresh">刷新进度</button>
+                                <button class="btn btn-outline-info" id="hardToBoss" type="button" disabled>
+                                    <i class="fas fa-forward me-2"></i><span data-i18n="users.modify.hardToBoss">直达 Boss</span>
+                                    <strong id="hardBossStage"></strong>
+                                </button>
+                                <button class="btn btn-outline-light btn-sm" type="button" id="hardRefresh" data-i18n="users.modify.hardRefresh">刷新进度</button>
                             </div>
                             <small class="d-block mt-2" id="hardBattleStatus" role="status"></small>
                         </form>
@@ -345,34 +349,42 @@
     document.addEventListener('DOMContentLoaded', () => {
         const form = document.getElementById('hardBattleForm');
         const submit = form.querySelector('button[type=submit]');
-        const refresh = form.querySelector('button[type=button]');
+        const toBoss = document.getElementById('hardToBoss');
+        const bossStage = document.getElementById('hardBossStage');
+        const refresh = document.getElementById('hardRefresh');
         const stage = document.getElementById('hardBattleStage');
         const status = document.getElementById('hardBattleStatus');
-        let next, cleared, notice;
+        let next, cleared, count, notice;
 
         function render() {
-            const t = (key, label) => i18n.t('users.modify.hard' + key, { stage: label });
+            const t = (key, label, count) => i18n.t('users.modify.hard' + key, { stage: label, count });
             stage.textContent = next?.label || '';
-            const hint = next?.boss ? t('Boss', next.label) : next ? t('Hint') : t('Complete');
-            const message = cleared ? t('Done', cleared) : notice ? t(notice) : '';
+            bossStage.textContent = next?.bossLabel || '';
+            const hint = next?.boss ? t('Boss', next.label) : next?.remaining ? t('BossHint', next.bossLabel, next.remaining)
+                : next ? t('Hint') : t('Complete');
+            const message = cleared ? (count > 1 ? t('BatchDone', cleared, count) : t('Done', cleared))
+                : notice ? t(notice) : '';
             status.textContent = notice === 'Failed' ? message : [message, hint].filter(Boolean).join(' ');
         }
 
-        async function update(clear) {
-            if (refresh.disabled || (clear && submit.disabled)) return;
-            refresh.disabled = submit.disabled = true;
+        async function update(action) {
+            if (action.disabled) return;
+            const clear = action !== refresh;
+            refresh.disabled = submit.disabled = toBoss.disabled = true;
             try {
                 const options = { cache: 'no-store' };
                 if (clear) {
                     options.method = 'POST';
                     options.body = new FormData(form);
                     options.body.set('stageId', next.stageId);
+                    if (action === toBoss) options.body.set('toBoss', 'true');
                 }
                 const response = await fetch(form.action, options);
                 if (!response.ok && response.status !== 409) throw new Error();
                 const result = await response.json();
                 next = result.next;
                 cleared = result.cleared;
+                count = result.count;
                 notice = response.status === 409 ? 'Changed' : '';
             } catch {
                 next = cleared = null;
@@ -383,15 +395,17 @@
             if (clear) await new Promise(resolve => setTimeout(resolve, 600));
             refresh.disabled = false;
             submit.disabled = !next || next.boss;
+            toBoss.disabled = !next?.remaining;
         }
 
         form.addEventListener('submit', event => {
             event.preventDefault();
-            update(true);
+            update(submit);
         });
-        refresh.addEventListener('click', () => update(false));
+        toBoss.addEventListener('click', () => update(toBoss));
+        refresh.addEventListener('click', () => update(refresh));
         window.addEventListener('adminui:languageChanged', render);
-        update(false);
+        update(refresh);
     });
 
     document.getElementById('counselResetForm').addEventListener('submit', async function (event) {

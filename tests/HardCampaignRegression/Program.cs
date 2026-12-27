@@ -78,7 +78,7 @@ Check((await (await http.PostAsJsonAsync("/adminapi/login", new { username = "te
 const string path = "/admin/Users/HardQuickBattle/1001";
 var html = await http.GetStringAsync($"/admin/Users/Modify/{target}");
 var form = Regex.Match(html, @"<form\b[^>]*id=""hardBattleForm""[\s\S]*?</form>").Value;
-Check(form.Contains($"action=\"{path}\"") && form.Contains("hardBattleStage"), "missing hard quick battle form");
+Check(form.Contains($"action=\"{path}\"") && form.Contains("hardBattleStage") && form.Contains("hardToBoss"), "missing hard quick battle form");
 string token = Regex.Match(form, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
 Check(token.Length > 0, "missing anti-forgery token");
 async Task<JObject> Preview() => JObject.Parse(await http.GetStringAsync(path));
@@ -86,6 +86,12 @@ async Task<HttpStatusCode> Submit(int stage, string? csrf = null)
 {
     using var response = await http.PostAsync(path, new FormUrlEncodedContent([
         new("__RequestVerificationToken", csrf ?? token), new("stageId", stage.ToString())]));
+    return response.StatusCode;
+}
+async Task<HttpStatusCode> ToBoss(int stage)
+{
+    using var response = await http.PostAsync(path, new FormUrlEncodedContent([
+        new("__RequestVerificationToken", token), new("stageId", stage.ToString()), new("toBoss", "true")]));
     return response.StatusCode;
 }
 using var anon = new HttpClient { BaseAddress = http.BaseAddress };
@@ -130,6 +136,78 @@ Reload();
 Check((await Preview())["next"]!.Value<string>("label") == "4-1", "extra stage or wrong next chapter");
 Check(await Submit(7004001) == HttpStatusCode.OK && await Submit(7004001) == HttpStatusCode.Conflict &&
     (await Preview())["next"]!.Value<string>("label") == "4-2", "stale click advanced twice");
+// Start partway into a chapter, then simulate a missing reward in the middle of a batch.
+var partial = (await Preview())["next"]!;
+int remaining = partial.Value<int>("remaining");
+Check(remaining > 2 && await ToBoss(7004001) == HttpStatusCode.Conflict, "accepted stale batch");
+long Outpost() => Current().OutpostBattleLevel.Level * 5L + Current().OutpostBattleLevel.Exp;
+long oldOutpost = Outpost();
+long oldExp = Current().Currency[CurrencyType.CharacterExp];
+var broken = data.StageDataRecords[7004003];
+int reward = broken.RewardId;
+try
+{
+    broken.RewardId = -1;
+    Check(await ToBoss(7004002) == HttpStatusCode.InternalServerError, "missing reward did not abort");
+}
+finally { broken.RewardId = reward; }
+Check(!Current().IsStageCompleted(7004002) && Outpost() == oldOutpost &&
+    Current().Currency[CurrencyType.CharacterExp] == oldExp, "partial batch left in memory");
+Reload();
+Check(Current().LastHardStageCleared == 7004001 && !Current().IsStageCompleted(7004002) &&
+    Outpost() == oldOutpost && Current().Currency[CurrencyType.CharacterExp] == oldExp, "partial batch saved");
+using (var db = GameContext.CreateNew())
+    Check(!db.Triggers.Any(t => t.UserId == target && t.Type == Trigger.CampaignClear && t.ConditionId == 7004002),
+        "partial batch published triggers");
+Console.WriteLine("PASS: missing reward rolls back the whole batch, including pending triggers");
+
+var race = await Task.WhenAll(ToBoss(7004002), ToBoss(7004002));
+Check(race.Count(r => r == HttpStatusCode.OK) == 1 && race.Count(r => r == HttpStatusCode.Conflict) == 1,
+    "concurrent batch advanced twice");
+Reload();
+var fourthBoss = (await Preview())["next"]!;
+Check(fourthBoss.Value<bool>("boss") && fourthBoss.Value<string>("label") == partial.Value<string>("bossLabel") &&
+    Outpost() == oldOutpost + remaining && await ToBoss(fourthBoss.Value<int>("stageId")) == HttpStatusCode.Conflict,
+    "did not stop at the first boss");
+await Send(new ClearStage(), new ReqClearStage { StageId = fourthBoss.Value<int>("stageId"), BattleResult = 1, TeamNumber = 1 });
+var fifth = (await Preview())["next"]!;
+Check(fifth.Value<string>("label") == "5-1" && fifth.Value<string>("bossLabel") == "5-20" &&
+    fifth.Value<int>("remaining") == 19, "incorrect chapter 5 preview");
+var chapter = data.StageDataRecords.Values.Where(s => s.ChapterMod == ChapterMod.Hard && s.ChapterId == 6 &&
+    s.StageType == StageType.Main).OrderBy(s => s.Id).ToArray();
+var boss5 = chapter.Last();
+var previousCategory = boss5.StageCategory;
+try
+{
+    boss5.StageCategory = StageCategory.Normal;
+    Check((await Preview())["next"]!.Value<int>("remaining") == 0 &&
+        await ToBoss(chapter[0].Id) == HttpStatusCode.Conflict, "batch ran without a chapter boss");
+}
+finally { boss5.StageCategory = previousCategory; }
+var field5 = data.ChapterCampaignData[5].HardFieldId!;
+Current().FieldInfoNew[field5] = new FieldInfoNew { CompletedStages = [chapter[2].Id] };
+oldOutpost = Outpost();
+oldExp = Current().Currency[CurrencyType.CharacterExp];
+Check((await Preview())["next"]!.Value<int>("remaining") == 18 && await ToBoss(chapter[0].Id) == HttpStatusCode.OK,
+    "already cleared stages should be skipped");
+Reload();
+var stop = (await Preview())["next"]!;
+Check(stop.Value<string>("label") == "5-20" && stop.Value<bool>("boss") && stop.Value<int>("remaining") == 0 &&
+    !Current().IsStageCompleted(boss5.Id) && Current().LastHardStageCleared == chapter[^2].Id &&
+    Current().FieldInfoNew[field5].CompletedStages.Order().SequenceEqual(chapter[..^1].Select(s => s.Id)) &&
+    Outpost() == oldOutpost + 18 && Current().Currency[CurrencyType.CharacterExp] > oldExp &&
+    Current().ResetableData.SupportCharacterUsedCounts[1][10820401] == 1 && Current().LastNormalStageCleared == 6005026 &&
+    Current(other).LastHardStageCleared == 0, "wrong 5-20 boundary, rewards or account");
+using (var db = GameContext.CreateNew())
+{
+    var ids = db.Triggers.Where(t => t.UserId == target && t.Type == Trigger.CampaignClear)
+        .Select(t => t.ConditionId).ToList();
+    Check(chapter[..^1].All(s => ids.Count(id => id == s.Id) == (s == chapter[2] ? 0 : 1)) &&
+        !ids.Contains(boss5.Id), "missing or repeated chapter 5 trigger");
+}
+Check(await ToBoss(boss5.Id) == HttpStatusCode.Conflict, "cannot clear 5-20 automatically");
+Console.WriteLine("PASS: concurrent and partial batches, missing boss, 5-20 stop, field gaps, missions and rewards");
+
 Current().LastHardStageCleared = data.StageDataRecords.Values.Where(s => s.ChapterMod == ChapterMod.Hard && s.StageType == StageType.Main).Max(s => s.Id);
 Check((await Preview())["next"]!.Type == JTokenType.Null && await Submit(7004002) == HttpStatusCode.Conflict, "end of campaign");
 Console.WriteLine("PASS: manual boss victory required, extras skipped, next chapter and final stage");
