@@ -4,6 +4,7 @@ using EpinelPS.Data;
 using EpinelPS.Database;
 using EpinelPS.LobbyServer;
 using EpinelPS.Models;
+using EpinelPS.Services;
 using EpinelPS.Utils;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Http;
@@ -316,6 +317,90 @@ DbItemData Gear(long isn, long csn=1, int corp=3, int level=5, int tid=3110901)
     return item;
 }
 Task<ResEquipmentAwakening> Awaken(long isn) => Send<ResEquipmentAwakening>(player,"/inventory/equipment/awakening",new ReqEquipmentAwakening { Isn=isn });
+void ExistingOverload(long isn, int effect = 7000815, bool pending = false)
+{
+    Current().EquipmentAwakenings.Add(new EquipmentAwakeningData
+    {
+        Isn = isn, IsNewData = pending, Option = new NetEquipmentAwakeningOption { Option1Id = effect }
+    });
+}
+await Run("Alice's four saved T10s restore one day 14 credit and leave both rewards for manual claim", async () =>
+{
+    var user = Current();
+    Alice().Tid = 319111;
+    var claimed = user.EventMissionInfo[20002].MissionIdList;
+    claimed.AddRange([200021402, 200021403, 200021404, 200021405, 200021500]);
+    var initial = await Sync();
+    Check(Total(initial,132,0) == 0, "no gear yet");
+    var revision = OverloadEditor.Read(user, Alice().Csn).Revision;
+    GearChoice[] choices = [
+        new(0, 5, [7000815, 7000515, 7000715]), new(1, 5, [7000715, 7000815, 7000515]),
+        new(2, 5, [7000815, 7001015, 7000515]), new(3, 5, [7001015, 7000815, 7000515])
+    ];
+    OverloadEditor.Save(user, Alice().Csn, new(revision, choices));
+    jsonDb.GetMethod("Save")!.Invoke(null,null);
+    jsonDb.GetMethod("Reload")!.Invoke(null,null);
+    string before = JsonConvert.SerializeObject(Current());
+    long seq = initial.Triggers.Max(t => t.Seq);
+    await Task.WhenAll(Enumerable.Range(0,4).Select(_ => Task.Run(() => Sync(seq))));
+    var delta = await Sync(seq);
+    Check(Total(delta,132,0) == 1 && Total(await Sync(),132,0) == 1, "saved overload did not deliver exactly one incremental credit");
+    Check((await Sync(delta.Triggers.Max(t => t.Seq))).Triggers.Count == 0 &&
+        JsonConvert.SerializeObject(Current()) == before, "sync replayed or changed equipment, claims or balances");
+    var otherHistory = await Send<ResSyncTrigger>(other, "/trigger/sync", new ReqSyncTrigger());
+    Check(Total(otherHistory,132,0) == 0, "gear counted for another account");
+    await Claim(200021401);
+    claimed = Current().EventMissionInfo[20002].MissionIdList;
+    Check(!claimed.Contains(200021401), "day 14 granted before claiming the fifth task");
+    await Claim(200021406);
+    Check(claimed.Contains(200021406) && !claimed.Contains(200021401), "overload was blocked or day reward auto-claimed");
+    await Claim(200021401, 200021406);
+    await Claim(200021401, 200021406);
+    Check(new[] { 200021401, 200021406, 200021500 }.All(id => claimed.Count(x => x == id) == 1) &&
+        Total(await Sync(),132,0) == 1, "day 14 claim was blocked or repeated");
+});
+await Run("one confirmed level-zero T10 works on direct claim and survives later removal", async () =>
+{
+    var item = Gear(811, corp:0, level:0, tid:3411001);
+    item.Position = 3;
+    ExistingOverload(item.Isn, 7001015);
+    ExistingOverload(item.Isn, pending:true);
+    await Claim(200021406);
+    item.Csn = 0;
+    jsonDb.GetMethod("Save")!.Invoke(null,null);
+    jsonDb.GetMethod("Reload")!.Invoke(null,null);
+    Check(Current().EventMissionInfo[20002].MissionIdList.Contains(200021406) && Total(await Sync(),132,0) == 1,
+        "claim required prior sync or credit disappeared");
+});
+await Run("unworn, mismatched, stacked, bare or pending gear cannot restore overload credit", async () =>
+{
+    Current().Characters.Add(new CharacterModel { Csn=2, Tid=data.CharacterTable.Values.First(c=>c.NameCode!=5004).Id });
+    Gear(820, csn:0, corp:0, tid:3111001);
+    Gear(821, csn:2, corp:0, tid:3111001);
+    Gear(822, corp:0, tid:3121001);
+    Gear(823, corp:0, tid:3111001).Count = 2;
+    Gear(824);
+    Gear(825, corp:0, tid:3411001).Position = 1;
+    for (int id = 820; id <= 825; id++) ExistingOverload(id);
+    Gear(826, corp:0, tid:3111001);
+    Gear(827, corp:0, tid:3111001); ExistingOverload(827, pending:true);
+    Gear(828, corp:0, tid:3111001); ExistingOverload(828, 0);
+    Gear(829, corp:0, tid:3111001); ExistingOverload(829, int.MaxValue);
+    Gear(830, corp:0, tid:3111001); Gear(830, csn:2, corp:0, tid:3111001); ExistingOverload(830);
+    await Claim(200021406);
+    Check(!Current().EventMissionInfo[20002].MissionIdList.Contains(200021406) && Total(await Sync(),132,0)==0,
+        "unconfirmed or mismatched equipment counted");
+});
+await Run("editing the options of a known non-qualifying conversion cannot turn it into a legacy item", async () =>
+{
+    Gear(831, corp:2);
+    await Awaken(831);
+    var user = Current();
+    var view = OverloadEditor.Read(user, 1);
+    Check(view.Slots[0].Overload, "expected T10 conversion");
+    OverloadEditor.Save(user, 1, new(view.Revision, [new GearChoice(0, 5, [7000815, 0, 0])]));
+    Check(Total(await Sync(),132,0) == 0, "edited non-qualifying conversion counted as legacy");
+});
 await Run("only a successful matching T9 conversion worn by Alice earns the overload diary entry", async () =>
 {
     var user=Current();
@@ -323,6 +408,9 @@ await Run("only a successful matching T9 conversion worn by Alice earns the over
     Gear(601,csn:0); Gear(602,csn:2); Gear(603,corp:0); Gear(604,corp:2); Gear(605,level:4);
     Gear(606,tid:3120901); Gear(607,tid:3111001);
     for (long id=601;id<=607;id++) await Awaken(id);
+    jsonDb.GetMethod("Reload")!.Invoke(null,null);
+    user = Current();
+    user.Items.Single(i => i.Isn == 602).Csn = 1;
     await Claim(200021406);
     Check(Total(await Sync(),132,0)==0 && !user.EventMissionInfo[20002].MissionIdList.Contains(200021406), "wrong item, level, manufacturer or wearer counted");
     var item=Gear(608);

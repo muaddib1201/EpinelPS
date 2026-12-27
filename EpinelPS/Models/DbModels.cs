@@ -70,6 +70,9 @@ public class EquipmentAwakeningData
     public long Isn { get; set; }
     public NetEquipmentAwakeningOption Option { get; set; }
     public bool IsNewData { get; set; }
+    // Do not infer a different result after a known T9 conversion or equipment transfer.
+    [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+    public bool AliceDiaryChecked { get; set; }
 
     public EquipmentAwakeningData()
     {

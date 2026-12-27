@@ -28,8 +28,8 @@ internal static class AliceDiaryProgress
 
     private const int AliceNameCode = 5004;
 
-    // Awakening clears the manufacturer and level. Inspect the original equipped
-    // item before conversion, never a movable T10 item found later in inventory.
+    // Awakening clears the manufacturer and level. For new conversions the
+    // original equipped T9 is authoritative even if the T10 later changes hands.
     internal static bool IsAliceOverload(User user, DbItemData item)
     {
         if (item.Csn <= 0 || item.Count != 1 || item.Level != 5) return false;
@@ -39,6 +39,32 @@ internal static class AliceDiaryProgress
             item.Corp == (int)alice.Corporation &&
             data.ItemEquipTable.GetValueOrDefault(item.ItemType) is { ItemRare: EquipmentRarityType.T9 } equip &&
             equip.Class == alice.Class;
+    }
+
+    private static bool HasSavedOverload(User user, CharacterModel alice)
+    {
+        if (alice.Csn <= 0 || user.EquipmentAwakenings.Count == 0) return false;
+        var data = GameData.Instance;
+        var character = data.CharacterTable[alice.Tid];
+        foreach (var item in user.Items)
+        {
+            if (item.Csn != alice.Csn || item.Count != 1 || item.Isn <= 0 ||
+                !data.ItemEquipTable.TryGetValue(item.ItemType, out var gear) ||
+                gear.ItemRare != EquipmentRarityType.T10 || gear.Class != character.Class ||
+                item.Position != (int)gear.ItemSubType - (int)ItemSubType.ModuleA) continue;
+
+            // Legacy saves have no T9 receipt. Require the applied option on this
+            // exact item, not a candidate roll or a bare T10 in the inventory.
+            var current = user.EquipmentAwakenings.FirstOrDefault(a => a.Isn == item.Isn && !a.IsNewData);
+            if (current is not { AliceDiaryChecked: false, Option: { } option } ||
+                user.Items.Any(other => other != item && other.Isn == item.Isn)) continue;
+            if (data.EquipmentOptionTable.Values.Any(pool => pool.EquipmentOptionGroupId == 100000 &&
+                pool.StateEffectList.Any(effect => effect.StateEffectId > 0 &&
+                    (effect.StateEffectId == option.Option1Id || effect.StateEffectId == option.Option2Id ||
+                     effect.StateEffectId == option.Option3Id))))
+                return true;
+        }
+        return false;
     }
 
     internal static int CollectionLevel(User user)
@@ -75,7 +101,8 @@ internal static class AliceDiaryProgress
                 (Type: Trigger.InterceptNormalClearWithCondition, Condition: 0, Level: intercept.Normal),
                 (Type: Trigger.InterceptSpecialClearWithCondition, Condition: 0, Level: intercept.Special),
                 (Trigger.TacticAcademyFinish94, 0, user.CompletedTacticAcademyLessons.Contains(9004) ? 1 : 0),
-                (Trigger.AliceEquipItemOverload, 0, user.AliceOverloadedEquipment ? 1 : 0),
+                (Trigger.AliceEquipItemOverload, 0,
+                    user.AliceOverloadedEquipment || characters.Any(c => HasSavedOverload(user, c)) ? 1 : 0),
                 (Type: Trigger.AliceEquipCollectionItemSR, Condition: 0, Level: collection >= 0 ? 1 : 0),
                 (Type: Trigger.AliceEquipCollectionItemLevel, Condition: 0, Level: Math.Max(0, collection))
             };

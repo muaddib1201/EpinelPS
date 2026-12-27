@@ -135,6 +135,7 @@ public static class OverloadEditor
                 var equipped = new DbItemData { Count = 1, Csn = csn, ItemType = target.Id,
                     Level = choice.Level, Position = choice.Slot };
                 NetEquipmentAwakeningOption option = new();
+                bool diaryChecked = false;
                 if (old.Overload)
                 {
                     if (worn!.ItemType != target.Id) throw new BadHttpRequestException("角色与装备职业不符。", 409);
@@ -145,6 +146,7 @@ public static class OverloadEditor
                     if (current != null)
                     {
                         option = current.Option.Clone();
+                        diaryChecked = current.AliceDiaryChecked;
                         options.Remove(current);
                     }
                     if (Enumerable.Range(0, 3).Any(i => old.Locked[i] && old.Effects[i] != ids[i]))
@@ -163,7 +165,7 @@ public static class OverloadEditor
                     items.Add(equipped);
                 }
                 (option.Option1Id, option.Option2Id, option.Option3Id) = (ids[0], ids[1], ids[2]);
-                options.Add(new EquipmentAwakeningData { Isn = equipped.Isn, Option = option });
+                options.Add(new EquipmentAwakeningData { Isn = equipped.Isn, Option = option, AliceDiaryChecked = diaryChecked });
             }
             try
             {

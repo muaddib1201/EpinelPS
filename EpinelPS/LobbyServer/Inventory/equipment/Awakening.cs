@@ -54,7 +54,8 @@ public class AwakeningEquipment : LobbyMessage
         {
             Isn = equipmentToAwaken.Isn,
             Option = awakeningOption,
-            IsNewData = false
+            IsNewData = false,
+            AliceDiaryChecked = true
         });
 
         response.Awakening = new NetEquipmentAwakening()
