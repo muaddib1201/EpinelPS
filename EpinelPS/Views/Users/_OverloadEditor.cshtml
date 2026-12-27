@@ -194,23 +194,31 @@
         return data;
     }
     function caption(c) { return c.name + '  ·  Lv.' + c.level + '  ·  OL ' + c.count + '/4  ·  ' + c.tid; }
+    // Filtering can hide the selected character, including while its details are loading.
+    let selectedCsn = '';
     function filter() {
         const text = search.value.trim().toLowerCase();
         const matches = roster.filter(c => [c.name, c.alias, c.slug, c.corp, c.tid, c.csn].join(' ').toLowerCase().includes(text));
-        picker.replaceChildren(...matches.map(c => new Option(caption(c), c.csn)));
-        if (current && matches.some(c => c.csn === current.csn)) picker.value = current.csn;
-        load();
+        const options = matches.map(c => new Option(caption(c), c.csn));
+        const visible = options.some(option => option.value === selectedCsn);
+        if (!visible) {
+            const hint = new Option(matches.length ? '请选择角色（' + matches.length + '）' : '没有找到符合条件的角色', '');
+            hint.disabled = true;
+            options.unshift(hint);
+        }
+        picker.replaceChildren(...options);
+        picker.value = visible ? selectedCsn : '';
     }
     async function load() {
+        if (!selectedCsn) return;
         const mine = ++ticket;
         current = null;
         collection = null;
         growth = null;
         content.hidden = true;
-        if (!picker.value) return message('没有找到符合条件的角色。');
         message('正在读取装备…');
         try {
-            const view = await request('/' + picker.value);
+            const view = await request('/' + selectedCsn);
             if (ticket !== mine) return;
             render(view);
             loadCollection(mine);
@@ -504,7 +512,7 @@
         current = view;
         const c = roster.find(x => x.csn === view.csn);
         c.count = view.slots.filter(s => s.overload).length;
-        picker.selectedOptions[0].textContent = caption(c);
+        if (picker.value === String(c.csn)) picker.selectedOptions[0].textContent = caption(c);
         get('name').textContent = c.name;
         get('role').textContent = [roles[c.role] || c.role, c.corp, 'Lv.' + c.level, 'OL ' + c.count + '/4'].join('  ·  ');
         const r = view.reading;
@@ -541,8 +549,13 @@
     get('equip').onclick = () => save(true);
     get('collection-max').onclick = maximizeCollection;
     get('refresh').onclick = load;
-    picker.onchange = load;
-    search.oninput = filter;
+    picker.onchange = () => {
+        if (!picker.value || picker.value === selectedCsn) return;
+        selectedCsn = picker.value;
+        load();
+    };
+    search.oninput = event => { if (!event.isComposing) filter(); };
+    search.addEventListener('compositionend', filter);
     request('?lang=' + encodeURIComponent(window.i18n?.currentLang || 'zh')).then(data => {
         roster = data.characters;
         for (const e of data.effects) {
@@ -550,7 +563,10 @@
             groups.get(e.group).push(e);
             effects.set(e.id,e);
         }
+        selectedCsn = String(roster[0]?.csn ?? '');
         filter();
+        if (selectedCsn) load();
+        else message('暂无角色。');
     }).catch(error => message(error.message,true));
 })();
 </script>
